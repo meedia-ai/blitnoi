@@ -1,0 +1,15 @@
+// Blitnoï's fields of Streamlit's `Alert` (streamlit/proto/Alert.proto), a
+// Tier 3 extension (docs/specs/extensions_policy.md, §5). build.rs adds them
+// to the generated `Alert`, whose encoding then ends with them; the vendored
+// file stays as it is. Field numbers are recorded in FIELDS.md.
+
+syntax = "proto3";
+
+package blitnoi;
+
+message Alert {
+  // The ID of the widget whose error the alert shows, which the patched
+  // frontend names the alert after, so that the widget can point to it
+  // (docs/specs/speci_issue_7165.md, option B). Unset for other alerts.
+  optional string blitnoi_describes = 1008;
+}

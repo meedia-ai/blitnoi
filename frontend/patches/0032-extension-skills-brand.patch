@@ -1,0 +1,26 @@
+--- a/frontend/app/src/components/SkillsNudgeToast/SkillsNudgeToast.tsx
++++ b/frontend/app/src/components/SkillsNudgeToast/SkillsNudgeToast.tsx
+@@ -192,7 +192,7 @@
+               <StyledSkillsNudgeBody>
+                 {isError
+                   ? errorMessage
+-                  : "Install the official Streamlit skills so AI coding agents can build and debug your apps."}
++                  : "Install the official Blitnoï skills so AI coding agents can build and debug your apps."}
+               </StyledSkillsNudgeBody>
+ 
+               <StyledSkillsNudgeActions>
+--- a/frontend/lib/src/components/elements/ExceptionElement/SkillsInstallCallout.tsx
++++ b/frontend/lib/src/components/elements/ExceptionElement/SkillsInstallCallout.tsx
+@@ -170,10 +170,10 @@
+       // be confirmed as an unqualified success.
+       successDetail || "Skills installed — your AI assistant is ready to help."
+     : isInstalling
+-      ? "Installing Streamlit’s skills…"
++      ? "Installing Blitnoï’s skills…"
+       : isError
+         ? `Couldn’t install skills. ${errorMessage}`
+-        : "Install Streamlit’s skills so your AI assistant can fix errors like this."
++        : "Install Blitnoï’s skills so your AI assistant can fix errors like this."
+ 
+   // Hide (don't permanently dismiss) an idle callout while it isn't eligible —
+   // the mutually exclusive toast is up, the server stopped recommending, or

@@ -1,0 +1,17 @@
+// Blitnoï's fields of Streamlit's `Dataframe` (streamlit/proto/Dataframe.proto), a
+// Tier 3 extension (docs/specs/extensions_policy.md, §5). build.rs adds them
+// to the generated `Dataframe`, whose encoding then ends with them; the vendored
+// file stays as it is. Field numbers are recorded in FIELDS.md.
+
+syntax = "proto3";
+
+package blitnoi;
+
+message Dataframe {
+  // Which labels of the row index show once per run, as pandas prints them
+  // (docs/specs/speci_issue_5370.md): "index", "columns" or "all". The
+  // patched frontend sparsifies the row index for "index" and "all";
+  // "columns" adds nothing to the header groups the grid already shows.
+  // Unset, the grid is Streamlit's.
+  optional string blitnoi_sparsify = 1001;
+}

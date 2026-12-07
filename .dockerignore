@@ -1,0 +1,24 @@
+# What scripts/docker/Dockerfile builds Blitnoï from: the sources, never what
+# a local build left, which would end up in the image's wheel.
+.git
+target
+dist
+.venv*
+.python*
+**/__pycache__
+**/*.so
+**/*.pyd
+frontend/build
+frontend/build-session
+frontend/upstream
+python/blitnoi/_frontend
+python/blitnoi/_frontend_session
+python/blitnoi/_browser_assets/wheels
+python/blitnoi/_bundle_assets
+.blitnoi
+# Not needed to build the wheel.
+bench
+compat
+docs
+examples
+tests

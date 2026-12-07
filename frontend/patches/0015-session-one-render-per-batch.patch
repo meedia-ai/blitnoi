@@ -1,0 +1,991 @@
+--- a/frontend/app/src/App.tsx
++++ b/frontend/app/src/App.tsx
+@@ -235,6 +235,9 @@ interface State {
+   mainScriptHash: string
+   latestRunTime: number
+   fragmentIdsThisRun: Array<string>
++  /** Under the session protocol, whether the current run has lasted long
++   * enough (300 ms) for the renderers to show it in progress. */
++  renderRunSettled: boolean
+   // Monotonic counter bumped on every scriptFinished message; lets widgets
+   // detect that a run completed. Consumed by ChatInput.
+   scriptRunFinishedSequence: number
+@@ -507,6 +510,7 @@ export class App extends PureComponent<Props, State> {
+       toolbarMode: Config.ToolbarMode.MINIMAL,
+       latestRunTime: performance.now(),
+       fragmentIdsThisRun: [],
++      renderRunSettled: false,
+       scriptRunFinishedSequence: 0,
+       scriptRunFinishedFragmentIds: [],
+       // Information sent from the host
+@@ -752,15 +756,22 @@ export class App extends PureComponent<Props, State> {
+     let sessionCallbacks: SessionCallbacks | undefined
+     {
+       const view = new SessionView({
+-        commit: elements =>
++        commit: (elements, before, after) =>
+           new Promise<void>(resolve => {
+             // This boundary runs from the transport, outside React rendering.
+             // Flush the commit and its synchronous effects before acknowledging.
+-            flushSync(() => this.setState({ elements }, resolve))
++            // The run's start, its metadata and its finish are state changes
++            // of the same flush: one render per batch, not one per change.
++            flushSync(() => {
++              before?.()
++              this.setState({ elements }, resolve)
++              after?.()
++            })
+           }),
+         newSession: session => this.handleNewSession(session),
+         metadata: metadata => this.handleSessionMetadata(metadata),
+         finished: status => this.handleScriptFinished(status),
++        settled: () => this.setState({ renderRunSettled: true }),
+         failed: code =>
+           this.showError("Content unavailable", { message: code }),
+         scope: () => this.connectionManager?.session?.scope,
+@@ -1855,7 +1866,12 @@ export class App extends PureComponent<Props, State> {
+     this.metricsMgr.enqueue("updateReport")
+ 
+     if (this.sessionProtocolEnabled) {
+-      this.setState({ scriptRunId, scriptName, appHash: newSessionHash })
++      this.setState({
++        scriptRunId,
++        scriptName,
++        appHash: newSessionHash,
++        renderRunSettled: false,
++      })
+       return
+     }
+     if (
+@@ -2300,6 +2316,7 @@ export class App extends PureComponent<Props, State> {
+         // fragment's own rerun finishes.
+         scriptRunFinishedFragmentIds:
+           finishedRun.cleanupFragmentIds ?? finishedRun.fragmentIds,
++        renderRunSettled: false,
+       }))
+     }
+ 
+@@ -3315,6 +3332,9 @@ export class App extends PureComponent<Props, State> {
+         formsData={this.state.formsData}
+         scriptRunState={scriptRunState}
+         scriptRunId={scriptRunId}
++        renderRunSettled={
++          !this.sessionProtocolEnabled || this.state.renderRunSettled
++        }
+         stopScript={this.stopScript}
+         // LibConfig properties
+         mapboxToken={libConfig.mapboxToken}
+--- a/frontend/app/src/SessionView.ts
++++ b/frontend/app/src/SessionView.ts
+@@ -24,15 +24,30 @@ import {
+ } from "@streamlit/connection"
+ 
+ interface Callbacks {
+-  commit: (root: AppRoot) => Promise<void>
++  /** Commits `root` in one React flush together with the application state
++   * changes of the same batch: `before` (the run's start, metadata) and
++   * `after` (the run's finish). A batch is one render, whatever it holds. */
++  commit: (root: AppRoot, before?: () => void, after?: () => void) => Promise<void>
+   newSession: (session: NewSession) => void
+   metadata: (metadata: blitnoi.session.v1.Metadata.$Properties) => void
+   finished: (status: number) => void
++  /** The run has lasted `STALE_REBUILD_MS`: the renderers may show it. */
++  settled: () => void
+   failed: (code: string) => void
+   scope: () => PayloadScope | undefined
+   clearForm: (formId: string) => void
+ }
+ 
++/** No fragments, as one array: a new one per run would change the run
++ * context of every rendered element. */
++const NO_FRAGMENTS: string[] = []
++
++/** How long a run lasts before the renderers see it in progress and the
++ * nodes it kept are rebuilt with its identity: under the 0.5 s the stale
++ * fade waits (`STALE_TRANSITION_PARAMS`), so that a kept node never fades,
++ * and over most runs, which then re-render nothing. */
++const STALE_REBUILD_MS = 300
++
+ /** Application boundary: protocol trees become stock immutable render nodes.
+  * Payload fetches are independent of state ACKs and always generation-checked.
+  */
+@@ -52,6 +67,9 @@ export class SessionView {
+   >()
+   private closed = false
+   private viewport?: SessionViewport
++  /** Rebuilds the projections of the nodes a long run kept, before the
++   * stale fade (0.5 s after a run starts) could show on them. */
++  private staleTimer?: ReturnType<typeof setTimeout>
+   private readonly dataframes = new SessionDataframes({
+     scope: () => this.callbacks.scope(),
+     binding: source =>
+@@ -111,29 +129,59 @@ export class SessionView {
+         started = true
+       }
+     }
+-    if (started && this.session && this.run) {
+-      this.callbacks.newSession(
+-        NewSession.create({
+-          ...this.session,
+-          scriptRunId: this.run.runId,
+-          fragmentIdsThisRun: this.run.fragments ?? [],
+-        })
+-      )
++    const newSession =
++      started && this.session && this.run
++        ? NewSession.create({
++            ...this.session,
++            scriptRunId: this.run.runId,
++            fragmentIdsThisRun: this.run.fragments?.length
++              ? this.run.fragments
++              : NO_FRAGMENTS,
++          })
++        : undefined
++    if (newSession && this.session && this.run)
+       this.render.setRun(this.session.mainScriptHash, this.run.runId ?? "")
+-    }
++    // The logo belongs to the render tree, before the root is built; the
++    // rest of the metadata is application state, committed with the root.
++    const metadata: blitnoi.session.v1.Metadata.$Properties[] = []
+     for (const operation of operations)
+-      if (operation.metadata && operation.metadata.kind !== 4)
+-        this.metadata(operation.metadata)
++      if (operation.metadata && operation.metadata.kind !== 4) {
++        if (operation.metadata.kind === 22) this.metadata(operation.metadata)
++        else metadata.push(operation.metadata)
++      }
+     const root = snapshot
+       ? this.render.snapshot(model)
+       : this.render.apply(model, value)
+     this.dataframes.prune()
+-    await this.callbacks.commit(root)
++    const finished = snapshot
++      ? []
++      : value.operations.flatMap(operation =>
++          operation.runFinished ? [operation.runFinished.status ?? 0] : []
++        )
++    await this.callbacks.commit(
++      root,
++      () => {
++        if (newSession) this.callbacks.newSession(newSession)
++        for (const value of metadata) this.callbacks.metadata(value)
++      },
++      () => {
++        for (const status of finished) this.callbacks.finished(status)
++      }
++    )
+     if (this.closed) return
+-    if (!snapshot)
+-      for (const operation of value.operations)
+-        if (operation.runFinished)
+-          this.callbacks.finished(operation.runFinished.status ?? 0)
++    if (snapshot || started || finished.length) this.cancelStaleTimer()
++    if (!snapshot && started && !finished.length) {
++      // eslint-disable-next-line no-restricted-globals -- Render deadline, outside React.
++      this.staleTimer = setTimeout(() => {
++        this.staleTimer = undefined
++        if (this.closed || !this.model) return
++        // The kept nodes take the run's identity in the commit that lets
++        // the renderers see the run, so none of them shows as stale.
++        const rebuilt = this.render.rebuildPending(this.model)
++        if (rebuilt) void this.callbacks.commit(rebuilt, this.callbacks.settled)
++        else this.callbacks.settled()
++      }, STALE_REBUILD_MS)
++    }
+     const keys = snapshot
+       ? model.nodes.keys()
+       : [...value.changed, ...value.removed]
+@@ -247,7 +295,10 @@ export class SessionView {
+   private pump(): void {
+     const scope = this.callbacks.scope()
+     if (this.closed || !this.model || !scope) return
+-    this.viewport ??= new SessionViewport(() => this.pump())
++    // Layout is observed only once a page has payloads to prioritize: a page
++    // without them pays for no intersection or mutation observer.
++    if (this.waiting.size || this.failed.size || this.fetching.size)
++      this.viewport ??= new SessionViewport(() => this.pump())
+     // A failed payload is tried again once its position is in view and the
+     // cooldown has passed; the content store's own cooldown bounds requests.
+     for (const [job, at] of [...this.failed]) {
+@@ -340,8 +391,9 @@ export class SessionView {
+ 
+   private visible(key: string): boolean {
+     const node = this.model?.nodes.get(key)
+-    if (!node) return false
+-    return this.viewport?.contains(node.path) ?? false
++    if (!node || this.closed) return false
++    this.viewport ??= new SessionViewport(() => this.pump())
++    return this.viewport.contains(node.path)
+   }
+ 
+   private async failedPayload(
+@@ -364,8 +416,14 @@ export class SessionView {
+     this.failed.clear()
+     this.payloads?.cancelAll()
+   }
++  private cancelStaleTimer(): void {
++    if (this.staleTimer) clearTimeout(this.staleTimer)
++    this.staleTimer = undefined
++  }
++
+   close(): void {
+     this.closed = true
++    this.cancelStaleTimer()
+     this.presentation.close()
+     this.viewport?.close()
+     this.cancelPayloads()
+--- a/frontend/app/src/components/StreamlitContextProvider.tsx
++++ b/frontend/app/src/components/StreamlitContextProvider.tsx
+@@ -34,6 +34,7 @@ import {
+   type LibConfigContextProps,
+   NavigationContext,
+   type NavigationContextProps,
++  RenderRunScope,
+   ScriptRunContext,
+   type ScriptRunContextProps,
+   type ScriptRunState,
+@@ -101,6 +102,9 @@ type ScriptRunContextValues = {
+   fragmentIdsThisRun: Array<string>
+   scriptRunFinishedSequence: number
+   scriptRunFinishedFragmentIds: Array<string>
++  /** Whether a run in progress reaches the element and block renderers
++   * (`RenderRunScope`); the session protocol settles a run 300 ms in. */
++  renderRunSettled?: boolean
+ }
+ 
+ type FormsContextValues = {
+@@ -173,6 +177,7 @@ const StreamlitContextProvider: React.FC<StreamlitContextProviderProps> = ({
+   fragmentIdsThisRun,
+   scriptRunFinishedSequence,
+   scriptRunFinishedFragmentIds,
++  renderRunSettled,
+   // FormsContext
+   formsData,
+   // BackendOperationContext
+@@ -359,13 +364,15 @@ const StreamlitContextProvider: React.FC<StreamlitContextProviderProps> = ({
+             >
+               <ViewStateContext.Provider value={viewStateContextProps}>
+                 <ScriptRunContext.Provider value={scriptRunContextProps}>
+-                  <FormsContext.Provider value={formsContextProps}>
+-                    <SkillsInstallContext.Provider
+-                      value={skillsInstallContextProps}
+-                    >
+-                      {children}
+-                    </SkillsInstallContext.Provider>
+-                  </FormsContext.Provider>
++                  <RenderRunScope settled={renderRunSettled ?? true}>
++                    <FormsContext.Provider value={formsContextProps}>
++                      <SkillsInstallContext.Provider
++                        value={skillsInstallContextProps}
++                      >
++                        {children}
++                      </SkillsInstallContext.Provider>
++                    </FormsContext.Provider>
++                  </RenderRunScope>
+                 </ScriptRunContext.Provider>
+               </ViewStateContext.Provider>
+             </BackendOperationContext.Provider>
+--- a/frontend/connection/src/SessionState.test.ts
++++ b/frontend/connection/src/SessionState.test.ts
+@@ -200,7 +200,7 @@ describe("snapshot staging", () => {
+   })
+ })
+ 
+-it("shares duplicate keeps, accepts a full-capacity range and preserves older nodes", () => {
++it("shares duplicate keeps, accepts a full-capacity range and renews nodes in place", () => {
+   const model = new SessionState(4)
+   model.replaceSnapshot({
+     protocolVersion: 1,
+@@ -208,21 +208,32 @@ it("shares duplicate keeps, accepts a full-capacity range and preserves older no
+     nodes: Array.from({ length: 4 }, (_, i) => element(i + 1, [0, i])),
+   })
+   const original = [...model.nodes.values()]
++  const renewal = {
++    keep: { ranges: [{ first: 1, last: 4 }], runId: "second" },
++  }
++  const renewed = model.apply({ baseVersion: 1, revision: revision(2), operations: [renewal] })
++  // A keep renews run identities in place, as a renewal, not a change: a
++  // page of kept elements is neither copied nor rebuilt on every run.
++  expect(renewed.changed.size).toBe(0)
++  expect(renewed.renewed.size).toBe(4)
++  expect(original.map(node => node.runId)).toEqual(Array(4).fill("second"))
++  original.forEach((node, i) => expect(model.nodes.get(String(i + 1))).toBe(node))
++  const duplicate = model.apply({ baseVersion: 2, revision: revision(3), operations: [renewal] })
++  expect(duplicate.changed.size).toBe(0)
++  expect(duplicate.renewed.size).toBe(0)
++  // A keep that moves the nodes to a fragment or another script is a change.
+   const operation = {
+     keep: {
+       ranges: [{ first: 1, last: 4 }],
+-      runId: "second",
++      runId: "third",
+       fragmentId: "fragment",
+       activeScriptHash: "page",
+     },
+   }
+-  const changed = model.apply({ baseVersion: 1, revision: revision(2), operations: [operation] })
+-  expect(changed.changed.size).toBe(4)
+-  expect(original.map(node => node.runId)).toEqual(Array(4).fill("first"))
+-  const retained = [...model.nodes.values()]
+-  const duplicate = model.apply({ baseVersion: 2, revision: revision(3), operations: [operation] })
+-  expect(duplicate.changed.size).toBe(0)
+-  retained.forEach((node, i) => {
++  const moved = model.apply({ baseVersion: 3, revision: revision(4), operations: [operation] })
++  expect(moved.changed.size).toBe(4)
++  expect(moved.renewed.size).toBe(0)
++  original.forEach((node, i) => {
+     expect(model.nodes.get(String(i + 1))).toBe(node)
+     expect(node.fragmentId).toBe("fragment")
+     expect(node.activeScriptHash).toBe("page")
+@@ -253,6 +264,11 @@ it("rolls back renewal, parents and structural edits after a late invalid range"
+   ).toThrow("invalid_range")
+   expect(integer(model.revision.version)).toBe(1n)
+   original.forEach(node => expect(model.nodes.get(integer(node.key).toString())).toBe(node))
++  // The renewals made in place before the failure are rolled back too.
++  expect(original.map(node => [node.runId, node.fragmentId])).toEqual([
++    ["first", ""],
++    ["first", ""],
++  ])
+   // The path index must also be restored: this insertion would collide if not.
+   model.apply({
+     baseVersion: 1,
+--- a/frontend/connection/src/SessionState.ts
++++ b/frontend/connection/src/SessionState.ts
+@@ -34,6 +34,12 @@ export function contentHash(bytes: Uint8Array): string {
+ export interface AppliedSessionUpdate {
+   changed: Set<string>
+   removed: Set<string>
++  /** Nodes whose run ID alone was renewed in place (a Keep, or an ancestor
++   * of a change), without a content change: their projections need no
++   * rebuild unless the run is still in progress and they would otherwise
++   * show as stale. A keep that moves a node to another fragment or script
++   * is a change. */
++  renewed: Set<string>
+   operations: readonly SessionOperation[]
+ }
+ 
+@@ -67,6 +73,13 @@ export class SessionState {
+     const before = new Map<string, SessionNode | undefined>()
+     const changed = new Set<string>()
+     const removed = new Set<string>()
++    const renewed = new Set<string>()
++    const renewals: {
++      node: SessionNode
++      runId: string
++      fragmentId: string
++      activeScriptHash: string
++    }[] = []
+     let widgets = this.widgets
+     const replace = (node: SessionNode): void => {
+       const key = integer(node.key).toString()
+@@ -88,9 +101,11 @@ export class SessionState {
+       if (!node) throw new Error("unknown_node")
+       return node
+     }
+-    // Renewal changes only run metadata. Paths and content were validated on
+-    // insertion; immutable node copies keep prior projections safe to retain.
++    // Renewal changes only run metadata, in place: paths and content were
++    // validated on insertion, and a page of kept elements must not be copied
++    // and rebuilt on every run. A malformed update rolls the fields back.
+     const renew = (
++      key: string,
+       node: SessionNode,
+       runId: string,
+       fragmentId = node.fragmentId,
+@@ -102,18 +117,21 @@ export class SessionState {
+         node.activeScriptHash === activeScriptHash
+       )
+         return
+-      const key = integer(node.key).toString()
+-      if (!before.has(key)) before.set(key, node)
+-      this.nodes.set(
+-        key,
+-        protocol.Node.create({
+-          ...node,
+-          runId,
+-          fragmentId,
+-          activeScriptHash,
+-        })
+-      )
+-      changed.add(key)
++      renewals.push({
++        node,
++        runId: node.runId,
++        fragmentId: node.fragmentId,
++        activeScriptHash: node.activeScriptHash,
++      })
++      const runOnly =
++        node.fragmentId === fragmentId &&
++        node.activeScriptHash === activeScriptHash
++      node.runId = runId
++      node.fragmentId = fragmentId
++      node.activeScriptHash = activeScriptHash
++      if (runOnly) {
++        if (!changed.has(key)) renewed.add(key)
++      } else changed.add(key)
+     }
+     const touchParents = (node: SessionNode, runId: string): void => {
+       for (let depth = 2; depth < node.path.length; depth++) {
+@@ -122,7 +140,7 @@ export class SessionState {
+         if (!parent || parent.content?.kind !== protocol.Content.Kind.BLOCK) {
+           throw new Error("missing_parent")
+         }
+-        renew(parent, runId)
++        renew(key!, parent, runId)
+       }
+     }
+     try {
+@@ -136,11 +154,13 @@ export class SessionState {
+           const keep = operation.keep
+           let count = keep.keys?.length ?? 0
+           if (count > this.maxNodes) throw new Error("resource_exhausted")
++          const runId = keep.runId ?? ""
++          const fragmentId = keep.fragmentId ?? ""
++          const activeScriptHash = keep.activeScriptHash ?? ""
+           const visit = (key: string): void => {
+             const node = this.nodes.get(key)
+             if (!node) throw new Error("unknown_node")
+-            const runId = keep.runId ?? ""
+-            renew(node, runId, keep.fragmentId ?? "", keep.activeScriptHash ?? "")
++            renew(key, node, runId, fragmentId, activeScriptHash)
+             touchParents(node, runId)
+           }
+           for (const key of keep.keys ?? []) visit(integer(key).toString())
+@@ -151,8 +171,13 @@ export class SessionState {
+             if (last < first || length > BigInt(this.maxNodes - count))
+               throw new Error("invalid_range")
+             count += Number(length)
+-            // Visit the compact range directly, without an expanded key array.
+-            for (let key = first; key <= last; key++) visit(key.toString())
++            // Visit the compact range directly, without an expanded key
++            // array, and without a BigInt per key where numbers suffice.
++            if (last <= BigInt(Number.MAX_SAFE_INTEGER)) {
++              const end = Number(last)
++              for (let key = Number(first); key <= end; key++)
++                visit(String(key))
++            } else for (let key = first; key <= last; key++) visit(key.toString())
+           }
+         } else if (operation.remove) {
+           for (const value of operation.remove.keys ?? []) {
+@@ -202,13 +227,19 @@ export class SessionState {
+         if (node) this.nodes.set(key, node)
+         else this.nodes.delete(key)
+       }
++      for (const renewal of renewals.reverse()) {
++        renewal.node.runId = renewal.runId
++        renewal.node.fragmentId = renewal.fragmentId
++        renewal.node.activeScriptHash = renewal.activeScriptHash
++      }
+       this.paths.clear()
+       for (const [key, node] of this.nodes) this.paths.set(node.path.join("/"), key)
+       throw error
+     }
+     this.revision = { ...revision }
+     this.widgets = widgets
+-    return { changed, removed, operations: update.operations ?? [] }
++    for (const key of changed) renewed.delete(key)
++    return { changed, removed, renewed, operations: update.operations ?? [] }
+   }
+ 
+   replaceSnapshot(snapshot: blitnoi.session.v1.Snapshot.$Properties): void {
+--- a/frontend/lib/src/components/core/Block/Block.tsx
++++ b/frontend/lib/src/components/core/Block/Block.tsx
+@@ -42,7 +42,7 @@ import {
+   type MinFlexElementWidth,
+   shouldWidthStretch,
+ } from "~lib/components/core/Layout/utils"
+-import { ScriptRunContext } from "~lib/components/core/ScriptRunContext"
++import { RenderRunContext } from "~lib/components/core/ScriptRunContext"
+ import ChatMessage from "~lib/components/elements/ChatMessage/ChatMessage"
+ import Dialog from "~lib/components/elements/Dialog/Dialog"
+ import Expander from "~lib/components/elements/Expander/Expander"
+@@ -417,7 +417,7 @@ export const BlockNodeRenderer = (
+ ): ReactElement | null => {
+   const { node } = props
+   const { scriptRunState, scriptRunId, fragmentIdsThisRun } =
+-    useContext(ScriptRunContext)
++    useContext(RenderRunContext)
+   const flexContext = useContext(FlexContext)
+   const skeletonSlot = useSkeletonSlot(node)
+ 
+--- a/frontend/lib/src/components/core/Block/ElementNodeRenderer.tsx
++++ b/frontend/lib/src/components/core/Block/ElementNodeRenderer.tsx
+@@ -74,7 +74,7 @@ import type { ElementNode } from "~lib/AppNode"
+ // Load (non-lazy) elements.
+ import { FlexContext } from "~lib/components/core/Layout/FlexContext"
+ import Maybe from "~lib/components/core/Maybe/Maybe"
+-import { ScriptRunContext } from "~lib/components/core/ScriptRunContext"
++import { RenderRunContext } from "~lib/components/core/ScriptRunContext"
+ import AlertElement from "~lib/components/elements/AlertElement/AlertElement"
+ import { getAlertElementKind } from "~lib/components/elements/AlertElement/utils"
+ import ExceptionElement from "~lib/components/elements/ExceptionElement/ExceptionElement"
+@@ -1373,8 +1373,9 @@ const MemoizedRawElementNodeRenderer = memo(
+ const ElementNodeRenderer = (
+   props: ElementNodeRendererProps
+ ): ReactElement => {
++  // The narrow run context: it changes only when staleness can.
+   const { scriptRunState, scriptRunId, fragmentIdsThisRun } =
+-    useContext(ScriptRunContext)
++    useContext(RenderRunContext)
+   const { node } = props
+ 
+   const elementType = node.element.type ?? ""
+--- /dev/null
++++ b/frontend/lib/src/components/core/ScriptRunContext.test.tsx
+@@ -0,0 +1,75 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++import { type ReactElement, useContext } from "react"
++
++import { render, screen } from "@testing-library/react"
++import { describe, expect, it } from "vitest"
++
++import { ScriptRunState } from "~lib/ScriptRunState"
++
++import {
++  INITIAL_SCRIPT_RUN_ID,
++  RenderRunContext,
++  RenderRunScope,
++  ScriptRunContext,
++} from "./ScriptRunContext"
++
++const Probe = (): ReactElement => {
++  const { scriptRunState, scriptRunId } = useContext(RenderRunContext)
++  return <span data-testid="probe">{`${scriptRunState}:${scriptRunId}`}</span>
++}
++
++const scope = (
++  scriptRunState: ScriptRunState,
++  settled?: boolean
++): ReactElement => (
++  <ScriptRunContext.Provider
++    value={{
++      stopScript: () => {},
++      scriptRunState,
++      scriptRunId: "run-2",
++      fragmentIdsThisRun: [],
++      scriptRunFinishedSequence: 0,
++      scriptRunFinishedFragmentIds: [],
++    }}
++  >
++    <RenderRunScope settled={settled}>
++      <Probe />
++    </RenderRunScope>
++  </ScriptRunContext.Provider>
++)
++
++describe("RenderRunScope", () => {
++  it("publishes the run ID only while the script runs", () => {
++    const { rerender } = render(scope(ScriptRunState.NOT_RUNNING))
++    expect(screen.getByTestId("probe").textContent).toBe(
++      `${ScriptRunState.NOT_RUNNING}:${INITIAL_SCRIPT_RUN_ID}`
++    )
++    rerender(scope(ScriptRunState.RUNNING))
++    expect(screen.getByTestId("probe").textContent).toBe(
++      `${ScriptRunState.RUNNING}:run-2`
++    )
++    rerender(scope(ScriptRunState.RERUN_REQUESTED))
++    expect(screen.getByTestId("probe").textContent).toBe(
++      `${ScriptRunState.RERUN_REQUESTED}:${INITIAL_SCRIPT_RUN_ID}`
++    )
++  })
++
++  it("publishes a run in progress as idle until it has settled", () => {
++    const { rerender } = render(scope(ScriptRunState.RUNNING, false))
++    expect(screen.getByTestId("probe").textContent).toBe(
++      `${ScriptRunState.NOT_RUNNING}:${INITIAL_SCRIPT_RUN_ID}`
++    )
++    rerender(scope(ScriptRunState.RERUN_REQUESTED, false))
++    expect(screen.getByTestId("probe").textContent).toBe(
++      `${ScriptRunState.NOT_RUNNING}:${INITIAL_SCRIPT_RUN_ID}`
++    )
++    rerender(scope(ScriptRunState.RUNNING, true))
++    expect(screen.getByTestId("probe").textContent).toBe(
++      `${ScriptRunState.RUNNING}:run-2`
++    )
++    rerender(scope(ScriptRunState.NOT_RUNNING, false))
++    expect(screen.getByTestId("probe").textContent).toBe(
++      `${ScriptRunState.NOT_RUNNING}:${INITIAL_SCRIPT_RUN_ID}`
++    )
++  })
++})
+--- a/frontend/lib/src/components/core/ScriptRunContext.tsx
++++ b/frontend/lib/src/components/core/ScriptRunContext.tsx
+@@ -14,7 +14,13 @@
+  * limitations under the License.
+  */
+ 
+-import { createContext } from "react"
++import {
++  createContext,
++  type FC,
++  type PropsWithChildren,
++  useContext,
++  useMemo,
++} from "react"
+ 
+ import { ScriptRunState } from "~lib/ScriptRunState"
+ 
+@@ -107,3 +113,70 @@ export const ScriptRunContext = createContext<ScriptRunContextProps>({
+ 
+ // Set the context display name for React DevTools
+ ScriptRunContext.displayName = "ScriptRunContext"
++
++/**
++ * What the element and block renderers need of the run: enough to tell a
++ * stale element from a fresh one. Its value only changes when that answer
++ * can change, so the renderers of a page do not all re-render on every run.
++ *
++ * `isElementStale` and `shouldHideStaleDialog` compare a node's run ID with
++ * the current one only while the script runs (or a rerun or a stop is
++ * requested): the current run ID is therefore left out of this value when
++ * it does not, and a run that starts and finishes within one commit changes
++ * nothing here. A run in progress reaches this value only once `settled`:
++ * the session protocol settles a run 300 ms after its start, under the
++ * 0.5 s the stale fade waits, so a shorter run re-renders nothing at all.
++ *
++ * Consumed by: BlockNodeRenderer, ElementNodeRenderer
++ */
++export interface RenderRunContextProps {
++  scriptRunState: ScriptRunState
++  scriptRunId: string
++  fragmentIdsThisRun: Array<string>
++}
++
++export const RenderRunContext = createContext<RenderRunContextProps>({
++  scriptRunState: ScriptRunState.NOT_RUNNING,
++  scriptRunId: INITIAL_SCRIPT_RUN_ID,
++  fragmentIdsThisRun: [],
++})
++RenderRunContext.displayName = "RenderRunContext"
++
++const NO_FRAGMENT_IDS: string[] = []
++
++const BUSY_STATES = new Set([
++  ScriptRunState.RERUN_REQUESTED,
++  ScriptRunState.RUNNING,
++  ScriptRunState.STOP_REQUESTED,
++])
++
++/** Derives `RenderRunContext` from the enclosing `ScriptRunContext`. With
++ * `settled` false, a run in progress is published as not running. */
++export const RenderRunScope: FC<PropsWithChildren<{ settled?: boolean }>> = ({
++  settled = true,
++  children,
++}) => {
++  const { scriptRunState, scriptRunId, fragmentIdsThisRun } =
++    useContext(ScriptRunContext)
++  const busy = BUSY_STATES.has(scriptRunState)
++  const state = busy && !settled ? ScriptRunState.NOT_RUNNING : scriptRunState
++  const comparesRunIds =
++    state === ScriptRunState.RUNNING || state === ScriptRunState.STOP_REQUESTED
++  const runId = comparesRunIds ? scriptRunId : INITIAL_SCRIPT_RUN_ID
++  const fragments = fragmentIdsThisRun.length
++    ? fragmentIdsThisRun
++    : NO_FRAGMENT_IDS
++  const value = useMemo<RenderRunContextProps>(
++    () => ({
++      scriptRunState: state,
++      scriptRunId: runId,
++      fragmentIdsThisRun: fragments,
++    }),
++    [state, runId, fragments]
++  )
++  return (
++    <RenderRunContext.Provider value={value}>
++      {children}
++    </RenderRunContext.Provider>
++  )
++}
+--- a/frontend/lib/src/index.ts
++++ b/frontend/lib/src/index.ts
+@@ -45,9 +45,14 @@ export type { NavigationContextProps } from "./components/core/NavigationContext
+ export { PortalProvider } from "./components/core/Portal/PortalProvider"
+ export {
+   INITIAL_SCRIPT_RUN_ID,
++  RenderRunContext,
++  RenderRunScope,
+   ScriptRunContext,
+ } from "./components/core/ScriptRunContext"
+-export type { ScriptRunContextProps } from "./components/core/ScriptRunContext"
++export type {
++  RenderRunContextProps,
++  ScriptRunContextProps,
++} from "./components/core/ScriptRunContext"
+ export { SidebarConfigContext } from "./components/core/SidebarConfigContext"
+ export type { SidebarConfigContextProps } from "./components/core/SidebarConfigContext"
+ export { SkillsInstallContext } from "./components/core/SkillsInstallContext"
+--- a/frontend/lib/src/render-tree/SessionRenderTree.test.ts
++++ b/frontend/lib/src/render-tree/SessionRenderTree.test.ts
+@@ -2,6 +2,7 @@
+ import { Element, Transient, blitnoi } from "@streamlit/protobuf"
+ import { SessionState } from "@streamlit/connection"
+ import { SessionRenderTree } from "./SessionRenderTree"
++import type { AppRoot } from "./AppRoot"
+ import { ElementNode } from "./ElementNode"
+ import { TransientNode } from "./TransientNode"
+ 
+@@ -35,7 +36,11 @@ it("preserves element payloads and untouched root branches across keeps", () =>
+     operations: [{ keep: { keys: [1], runId: "second", activeScriptHash: "main" } }],
+   })
+   renderer.setRun("main", "second")
+-  const after = renderer.apply(state, changed)
++  // The run is in progress: the projection waits for the run to last.
++  expect(renderer.apply(state, changed).main.children[0]).toBe(
++    before.main.children[0]
++  )
++  const after = renderer.rebuildPending(state) as AppRoot
+   expect(after.sidebar).toBe(before.sidebar)
+   expect((after.main.children[0] as ElementNode).element).toBe(
+     (before.main.children[0] as ElementNode).element
+@@ -47,6 +52,74 @@ it("preserves element payloads and untouched root branches across keeps", () =>
+   )
+ })
+ 
++it("leaves the projection of a kept node alone once the run has finished", () => {
++  const state = new SessionState()
++  state.replaceSnapshot({
++    protocolVersion: 1,
++    revision: revision(1),
++    nodes: [node(1, [0, 0]), node(2, [0, 1])],
++  })
++  const renderer = new SessionRenderTree()
++  renderer.setRun("main", "first")
++  const before = renderer.snapshot(state)
++  // A quick run: its start, its keeps and its finish in one update. Nothing
++  // is stale afterwards, so the kept nodes are not rebuilt or re-rendered.
++  const finished = state.apply({
++    baseVersion: 1,
++    revision: revision(2),
++    operations: [
++      { runStarted: { runId: "second" } },
++      { keep: { keys: [1, 2], runId: "second", activeScriptHash: "main" } },
++      { runFinished: { status: 0, runId: "second" } },
++    ],
++  })
++  renderer.setRun("main", "second")
++  const after = renderer.apply(state, finished)
++  expect(finished.renewed).toEqual(new Set(["1", "2"]))
++  expect(after.main.children[0]).toBe(before.main.children[0])
++  expect(after.main.children[1]).toBe(before.main.children[1])
++  expect(state.nodes.get("1")?.runId).toBe("second")
++  // A run still in progress keeps its kept nodes' projections too, until it
++  // has lasted long enough for the stale fade to show: then they take the
++  // run's identity, and so do the keeps that follow.
++  const running = state.apply({
++    baseVersion: 2,
++    revision: revision(3),
++    operations: [
++      { runStarted: { runId: "third" } },
++      { keep: { keys: [1], runId: "third", activeScriptHash: "main" } },
++    ],
++  })
++  renderer.setRun("main", "third")
++  const partial = renderer.apply(state, running)
++  expect(partial.main.children[0]).toBe(before.main.children[0])
++  expect(partial.main.children[1]).toBe(before.main.children[1])
++  const rebuilt = renderer.rebuildPending(state) as AppRoot
++  expect(rebuilt.main.children[0]).not.toBe(before.main.children[0])
++  expect(rebuilt.main.children[0].scriptRunId).toBe("third")
++  expect(rebuilt.main.children[1]).toBe(before.main.children[1])
++  expect((rebuilt.main.children[0] as ElementNode).element).toBe(
++    (before.main.children[0] as ElementNode).element
++  )
++  expect(renderer.rebuildPending(state)).toBeUndefined()
++  const later = state.apply({
++    baseVersion: 3,
++    revision: revision(4),
++    operations: [{ keep: { keys: [2], runId: "third", activeScriptHash: "main" } }],
++  })
++  const long = renderer.apply(state, later)
++  expect(long.main.children[1].scriptRunId).toBe("third")
++  // The run's finish, and the next quick run, rebuild nothing again.
++  const done = state.apply({
++    baseVersion: 4,
++    revision: revision(5),
++    operations: [{ runFinished: { status: 0, runId: "third" } }],
++  })
++  const ended = renderer.apply(state, done)
++  expect(ended.main.children[0]).toBe(rebuilt.main.children[0])
++  expect(ended.main.children[1]).toBe(long.main.children[1])
++})
++
+ it("removes only explicit keys and follows server path compaction", () => {
+   const state = new SessionState()
+   state.replaceSnapshot({
+--- a/frontend/lib/src/render-tree/SessionRenderTree.ts
++++ b/frontend/lib/src/render-tree/SessionRenderTree.ts
+@@ -88,6 +88,11 @@ export class SessionRenderTree {
+   private mainScriptHash = ""
+   private runId = ""
+   private logo: Logo | null = null
++  /** Nodes renewed by a run still in progress, whose projections keep their
++   * previous run identity meanwhile: a run that ends before the stale fade
++   * could show (`STALE_TRANSITION_PARAMS`) rebuilds none of them. */
++  private readonly pending = new Set<string>()
++  private longRun = false
+ 
+   setRun(mainScriptHash: string, runId: string): void {
+     this.mainScriptHash = mainScriptHash
+@@ -121,6 +126,8 @@ export class SessionRenderTree {
+     this.decoded.clear()
+     this.rendered.clear()
+     this.roots.length = 0
++    this.pending.clear()
++    this.longRun = false
+   }
+ 
+   apply(model: SessionState, update: AppliedSessionUpdate): AppRoot {
+@@ -130,6 +137,28 @@ export class SessionRenderTree {
+       dirtyRoots.add(path[0])
+       for (let depth = 2; depth <= path.length; depth++) dirty.add(path.slice(0, depth).join("/"))
+     }
++    // A node kept by a run that this update leaves in progress would show as
++    // stale next to the run's own output, so its projection takes the new
++    // run identity, but only once the run has lasted long enough for the
++    // fade to show (`rebuildPending`); once the run has finished, nothing
++    // is stale and the projections of kept nodes stay as they are.
++    if (update.operations.some(operation => operation.runStarted)) {
++      this.pending.clear()
++      this.longRun = false
++    }
++    const running = !update.operations.some(operation => operation.runFinished)
++    if (!running) {
++      this.pending.clear()
++      this.longRun = false
++    } else if (update.renewed.size) {
++      for (const key of update.renewed) {
++        const node = model.nodes.get(key)
++        if (!node || !this.rendered.has(key)) continue
++        if (this.longRun) invalidate(node.path)
++        else this.pending.add(key)
++      }
++    }
++    for (const key of update.removed) this.pending.delete(key)
+     for (const key of [...update.removed, ...update.changed]) {
+       const previous = this.paths.get(key)
+       const next = model.nodes.get(key)
+@@ -261,11 +290,30 @@ export class SessionRenderTree {
+     return root
+   }
+ 
++  /** The run has lasted long enough for its kept nodes to fade as stale:
++   * their projections take the run's identity now, and so do the renewals
++   * that follow until the run ends. Nothing to rebuild gives undefined. */
++  rebuildPending(model: SessionState): AppRoot | undefined {
++    this.longRun = true
++    if (!this.pending.size) return undefined
++    const changed = new Set<string>()
++    for (const key of this.pending) if (model.nodes.has(key)) changed.add(key)
++    this.pending.clear()
++    if (!changed.size) return undefined
++    return this.apply(model, {
++      changed,
++      removed: new Set(),
++      renewed: new Set(),
++      operations: [],
++    })
++  }
++
+   snapshot(model: SessionState): AppRoot {
+     this.reset()
+     return this.apply(model, {
+       changed: new Set(model.nodes.keys()),
+       removed: new Set(),
++      renewed: new Set(),
+       operations: [],
+     })
+   }
+@@ -296,6 +344,7 @@ export class SessionRenderTree {
+       return this.apply(model, {
+         changed: new Set([key]),
+         removed: new Set(),
++        renewed: new Set(),
+         operations: [],
+       })
+     }
+@@ -305,6 +354,7 @@ export class SessionRenderTree {
+     return this.apply(model, {
+       changed: new Set([key]),
+       removed: new Set(),
++      renewed: new Set(),
+       operations: [],
+     })
+   }
+@@ -325,6 +375,7 @@ export class SessionRenderTree {
+     return this.apply(model, {
+       changed: new Set([key]),
+       removed: new Set(),
++      renewed: new Set(),
+       operations: [],
+     })
+   }
+@@ -343,6 +394,7 @@ export class SessionRenderTree {
+     return this.apply(model, {
+       changed: new Set([key]),
+       removed: new Set(),
++      renewed: new Set(),
+       operations: [],
+     })
+   }
+--- a/frontend/lib/src/test_util.tsx
++++ b/frontend/lib/src/test_util.tsx
+@@ -48,6 +48,7 @@ import {
+   type NavigationContextProps,
+ } from "./components/core/NavigationContext"
+ import {
++  RenderRunScope,
+   ScriptRunContext,
+   type ScriptRunContextProps,
+ } from "./components/core/ScriptRunContext"
+@@ -150,11 +151,13 @@ export const TestAppWrapper: FC<PropsWithChildren> = ({ children }) => {
+                     <ScriptRunContext.Provider
+                       value={defaultScriptRunContextValue}
+                     >
+-                      <BackendOperationContext.Provider
+-                        value={defaultBackendOperationContextValue}
+-                      >
+-                        {children}
+-                      </BackendOperationContext.Provider>
++                      <RenderRunScope>
++                        <BackendOperationContext.Provider
++                          value={defaultBackendOperationContextValue}
++                        >
++                          {children}
++                        </BackendOperationContext.Provider>
++                      </RenderRunScope>
+                     </ScriptRunContext.Provider>
+                   </NavigationContext.Provider>
+                 </ViewStateContext.Provider>
+@@ -407,19 +410,21 @@ export const renderWithContexts = (
+                       <ScriptRunContext.Provider
+                         value={currentScriptRunContextProps}
+                       >
+-                        <BackendOperationContext.Provider
+-                          value={currentBackendOperationContextProps}
+-                        >
+-                          <FormsContext.Provider
+-                            value={currentFormsContextProps}
++                        <RenderRunScope>
++                          <BackendOperationContext.Provider
++                            value={currentBackendOperationContextProps}
+                           >
+-                            <SkillsInstallContext.Provider
+-                              value={currentSkillsInstallContextProps}
++                            <FormsContext.Provider
++                              value={currentFormsContextProps}
+                             >
+-                              {content}
+-                            </SkillsInstallContext.Provider>
+-                          </FormsContext.Provider>
+-                        </BackendOperationContext.Provider>
++                              <SkillsInstallContext.Provider
++                                value={currentSkillsInstallContextProps}
++                              >
++                                {content}
++                              </SkillsInstallContext.Provider>
++                            </FormsContext.Provider>
++                          </BackendOperationContext.Provider>
++                        </RenderRunScope>
+                       </ScriptRunContext.Provider>
+                     </ViewStateContext.Provider>
+                   </NavigationContext.Provider>

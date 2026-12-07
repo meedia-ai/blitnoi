@@ -1,0 +1,3247 @@
+--- a/frontend/.yarn/patches/@glideapps-glide-data-grid-npm-6.0.4-alpha24-9c1a40557b.patch
++++ b/frontend/.yarn/patches/@glideapps-glide-data-grid-npm-6.0.4-alpha24-9c1a40557b.patch
+@@ -292,3 +292,318 @@ index 91d575f11f9228cb52a299e9ab37541842e5fe5e..7d1d7a3b75e5f0247c463fb44d0acead
+  export default NumberOverlayEditor;
+  //# sourceMappingURL=number-overlay-editor.js.map
+ \ No newline at end of file
++diff --git a/dist/cjs/internal/data-grid/data-grid.js b/dist/cjs/internal/data-grid/data-grid.js
++index 4ca9236529c4b310f71ec746011e3f37cf9518af..a2ebc31cfb44d3436e06d0d7c8d7988e0ae3f385 100644
++--- a/dist/cjs/internal/data-grid/data-grid.js
+++++ b/dist/cjs/internal/data-grid/data-grid.js
++@@ -372,6 +372,7 @@ const DataGrid = (p, forwardedRef) => {
++             spriteManager,
++             scrolling,
++             hyperWrapping: experimental?.hyperWrapping ?? false,
+++            blitnoiJoin: experimental?.blitnoiJoin,
++             touchMode: lastWasTouch,
++             enqueue: enqueueRef.current,
++             renderStateProvider,
++@@ -438,6 +439,7 @@ const DataGrid = (p, forwardedRef) => {
++         spriteManager,
++         scrolling,
++         experimental?.hyperWrapping,
+++        experimental?.blitnoiJoin,
++         experimental?.renderStrategy,
++         lastWasTouch,
++         renderStateProvider,
++diff --git a/dist/cjs/internal/data-grid/render/data-grid-render.js b/dist/cjs/internal/data-grid/render/data-grid-render.js
++index 7b88fe4911adb2906ba3b46fc714e0e96ca61065..f68ead582f8b93b2c4f5c08ad8734ca1586151cf 100644
++--- a/dist/cjs/internal/data-grid/render/data-grid-render.js
+++++ b/dist/cjs/internal/data-grid/render/data-grid-render.js
++@@ -55,7 +55,7 @@ function getLastRow(effectiveColumns, height, totalHeaderHeight, translateX, tra
++     return result;
++ }
++ export function drawGrid(arg, lastArg) {
++-    const { canvasCtx, headerCanvasCtx, width, height, cellXOffset, cellYOffset, translateX, translateY, mappedColumns, enableGroups, freezeColumns, dragAndDropState, theme, drawFocus, headerHeight, groupHeaderHeight, disabledRows, rowHeight, verticalBorder, overrideCursor, isResizing, selection, fillHandle, freezeTrailingRows, rows, getCellContent, getGroupDetails, getRowThemeOverride, isFocused, drawHeaderCallback, prelightCells, drawCellCallback, highlightRegions, resizeCol, imageLoader, lastBlitData, hoverValues, hyperWrapping, hoverInfo, spriteManager, maxScaleFactor, hasAppendRow, touchMode, enqueue, renderStateProvider, getCellRenderer, renderStrategy, bufferACtx, bufferBCtx, damage, minimumCellWidth, resizeIndicator, } = arg;
+++    const { canvasCtx, headerCanvasCtx, width, height, cellXOffset, cellYOffset, translateX, translateY, mappedColumns, enableGroups, freezeColumns, dragAndDropState, theme, drawFocus, headerHeight, groupHeaderHeight, disabledRows, rowHeight, verticalBorder, overrideCursor, isResizing, selection, fillHandle, freezeTrailingRows, rows, getCellContent, getGroupDetails, getRowThemeOverride, isFocused, drawHeaderCallback, prelightCells, drawCellCallback, highlightRegions, resizeCol, imageLoader, lastBlitData, hoverValues, hyperWrapping, blitnoiJoin, hoverInfo, spriteManager, maxScaleFactor, hasAppendRow, touchMode, enqueue, renderStateProvider, getCellRenderer, renderStrategy, bufferACtx, bufferBCtx, damage, minimumCellWidth, resizeIndicator, } = arg;
++     if (width === 0 || height === 0)
++         return;
++     const doubleBuffer = renderStrategy === "double-buffer";
++@@ -258,7 +258,7 @@ export function drawGrid(arg, lastArg) {
++     const spans = drawCells(targetCtx, effectiveCols, mappedColumns, height, totalHeaderHeight, translateX, translateY, cellYOffset, rows, getRowHeight, getCellContent, getGroupDetails, getRowThemeOverride, disabledRows, isFocused, drawFocus, freezeTrailingRows, hasAppendRow, drawRegions, damage, selection, prelightCells, highlightRegions, imageLoader, spriteManager, hoverValues, hoverInfo, drawCellCallback, hyperWrapping, theme, enqueue, renderStateProvider, getCellRenderer, overrideCursor, minimumCellWidth);
++     drawBlanks(targetCtx, effectiveCols, mappedColumns, width, height, totalHeaderHeight, translateX, translateY, cellYOffset, rows, getRowHeight, getRowThemeOverride, selection.rows, disabledRows, freezeTrailingRows, hasAppendRow, drawRegions, damage, theme);
++     drawExtraRowThemes(targetCtx, effectiveCols, cellYOffset, translateX, translateY, width, height, drawRegions, totalHeaderHeight, getRowHeight, getRowThemeOverride, verticalBorder, freezeTrailingRows, rows, theme);
++-    drawGridLines(targetCtx, effectiveCols, cellYOffset, translateX, translateY, width, height, drawRegions, spans, groupHeaderHeight, totalHeaderHeight, getRowHeight, getRowThemeOverride, verticalBorder, freezeTrailingRows, rows, theme);
+++    drawGridLines(targetCtx, effectiveCols, cellYOffset, translateX, translateY, width, height, drawRegions, spans, groupHeaderHeight, totalHeaderHeight, getRowHeight, getRowThemeOverride, verticalBorder, freezeTrailingRows, rows, theme, false, blitnoiJoin);
++     highlightRedraw?.();
++     focusRedraw?.();
++     if (isResizing && resizeIndicator !== "none") {
++diff --git a/dist/cjs/internal/data-grid/render/data-grid-render.lines.js b/dist/cjs/internal/data-grid/render/data-grid-render.lines.js
++index 4b05453f8cd50304f1f342bc20311e4772a812bd..ea80e5e0bc140818e6040b42fb62da043eb0a331 100644
++--- a/dist/cjs/internal/data-grid/render/data-grid-render.lines.js
+++++ b/dist/cjs/internal/data-grid/render/data-grid-render.lines.js
++@@ -179,7 +179,7 @@ export function drawExtraRowThemes(ctx, effectiveCols, cellYOffset, translateX,
++     ctx.beginPath();
++ }
++ // lines are effectively drawn on the top left edge of a cell.
++-export function drawGridLines(ctx, effectiveCols, cellYOffset, translateX, translateY, width, height, drawRegions, spans, groupHeaderHeight, totalHeaderHeight, getRowHeight, getRowThemeOverride, verticalBorder, freezeTrailingRows, rows, theme, verticalOnly = false) {
+++export function drawGridLines(ctx, effectiveCols, cellYOffset, translateX, translateY, width, height, drawRegions, spans, groupHeaderHeight, totalHeaderHeight, getRowHeight, getRowThemeOverride, verticalBorder, freezeTrailingRows, rows, theme, verticalOnly = false, blitnoiJoin) {
++     if (spans !== undefined) {
++         ctx.beginPath();
++         ctx.save();
++@@ -227,13 +227,22 @@ export function drawGridLines(ctx, effectiveCols, cellYOffset, translateX, trans
++             const ty = y + translateY;
++             if (ty >= minY && ty <= maxY - 1) {
++                 const rowTheme = getRowThemeOverride?.(row);
++-                toDraw.push({
++-                    x1: minX,
++-                    y1: ty,
++-                    x2: maxX,
++-                    y2: ty,
++-                    color: rowTheme?.horizontalBorderColor ?? rowTheme?.borderColor ?? hColor,
++-                });
+++                const color = rowTheme?.horizontalBorderColor ?? rowTheme?.borderColor ?? hColor;
+++                let start = minX;
+++                if (blitnoiJoin) {
+++                    let columnX = 0.5;
+++                    for (const column of effectiveCols) {
+++                        if (column.width === 0) continue;
+++                        const left = column.sticky ? columnX : columnX + translateX;
+++                        columnX += column.width;
+++                        if (blitnoiJoin(column.sourceIndex, row)) {
+++                            const end = Math.min(maxX, left);
+++                            if (end > start) toDraw.push({ x1: start, y1: ty, x2: end, y2: ty, color });
+++                            start = Math.max(start, left + column.width);
+++                        }
+++                    }
+++                }
+++                if (start < maxX) toDraw.push({ x1: start, y1: ty, x2: maxX, y2: ty, color });
++             }
++             y += getRowHeight(row);
++             row++;
++diff --git a/dist/dts/internal/data-grid/data-grid.d.ts b/dist/dts/internal/data-grid/data-grid.d.ts
++index 0220a92047dcc1fa61949d9f7f64e6226a5f7dcd..bc56c002179c455ccc46acd821ecd8d1e520701e 100644
++--- a/dist/dts/internal/data-grid/data-grid.d.ts
+++++ b/dist/dts/internal/data-grid/data-grid.d.ts
++@@ -170,7 +170,8 @@ export interface DataGridProps {
++         readonly isSubGrid?: boolean;
++         readonly strict?: boolean;
++         readonly scrollbarWidthOverride?: number;
++-        readonly hyperWrapping?: boolean;
+++        readonly blitnoiJoin?: (column: number, row: number) => boolean;
+++    readonly hyperWrapping?: boolean;
++         readonly renderStrategy?: "single-buffer" | "double-buffer" | "direct";
++         /**
++          * Allows providing a custom event target for event listeners.
++diff --git a/dist/dts/internal/data-grid/render/data-grid-render.lines.d.ts b/dist/dts/internal/data-grid/render/data-grid-render.lines.d.ts
++index 102c489e607485d6f58a7e2cd1be850f9210f4db..26751b0175cf6e9c3a81a23635b352d884f51a4a 100644
++--- a/dist/dts/internal/data-grid/render/data-grid-render.lines.d.ts
+++++ b/dist/dts/internal/data-grid/render/data-grid-render.lines.d.ts
++@@ -6,4 +6,4 @@ import { type GetRowThemeCallback } from "./data-grid-render.cells.js";
++ export declare function drawBlanks(ctx: CanvasRenderingContext2D, effectiveColumns: readonly MappedGridColumn[], allColumns: readonly MappedGridColumn[], width: number, height: number, totalHeaderHeight: number, translateX: number, translateY: number, cellYOffset: number, rows: number, getRowHeight: (row: number) => number, getRowTheme: GetRowThemeCallback | undefined, selectedRows: CompactSelection, disabledRows: CompactSelection, freezeTrailingRows: number, hasAppendRow: boolean, drawRegions: readonly Rectangle[], damage: CellSet | undefined, theme: FullTheme): void;
++ export declare function overdrawStickyBoundaries(ctx: CanvasRenderingContext2D, effectiveCols: readonly MappedGridColumn[], width: number, height: number, freezeTrailingRows: number, rows: number, verticalBorder: (col: number) => boolean, getRowHeight: (row: number) => number, theme: FullTheme): void;
++ export declare function drawExtraRowThemes(ctx: CanvasRenderingContext2D, effectiveCols: readonly MappedGridColumn[], cellYOffset: number, translateX: number, translateY: number, width: number, height: number, drawRegions: Rectangle[] | undefined, totalHeaderHeight: number, getRowHeight: (row: number) => number, getRowThemeOverride: GetRowThemeCallback | undefined, verticalBorder: (col: number) => boolean, freezeTrailingRows: number, rows: number, theme: FullTheme): void;
++-export declare function drawGridLines(ctx: CanvasRenderingContext2D, effectiveCols: readonly MappedGridColumn[], cellYOffset: number, translateX: number, translateY: number, width: number, height: number, drawRegions: Rectangle[] | undefined, spans: Rectangle[] | undefined, groupHeaderHeight: number, totalHeaderHeight: number, getRowHeight: (row: number) => number, getRowThemeOverride: GetRowThemeCallback | undefined, verticalBorder: (col: number) => boolean, freezeTrailingRows: number, rows: number, theme: FullTheme, verticalOnly?: boolean): void;
+++export declare function drawGridLines(ctx: CanvasRenderingContext2D, effectiveCols: readonly MappedGridColumn[], cellYOffset: number, translateX: number, translateY: number, width: number, height: number, drawRegions: Rectangle[] | undefined, spans: Rectangle[] | undefined, groupHeaderHeight: number, totalHeaderHeight: number, getRowHeight: (row: number) => number, getRowThemeOverride: GetRowThemeCallback | undefined, verticalBorder: (col: number) => boolean, freezeTrailingRows: number, rows: number, theme: FullTheme, verticalOnly?: boolean, blitnoiJoin?: (column: number, row: number) => boolean): void;
++diff --git a/dist/dts/internal/data-grid/render/draw-grid-arg.d.ts b/dist/dts/internal/data-grid/render/draw-grid-arg.d.ts
++index f27508a087869d25334156209dce0b542876eff4..9bc0a4ff67714ef4a58358f60152a916af765630 100644
++--- a/dist/dts/internal/data-grid/render/draw-grid-arg.d.ts
+++++ b/dist/dts/internal/data-grid/render/draw-grid-arg.d.ts
++@@ -44,6 +44,7 @@ export interface DrawGridArg {
++     readonly fillHandle: FillHandle;
++     readonly freezeTrailingRows: number;
++     readonly hasAppendRow: boolean;
+++    readonly blitnoiJoin?: (column: number, row: number) => boolean;
++     readonly hyperWrapping: boolean;
++     readonly rows: number;
++     readonly getCellContent: (cell: Item) => InnerGridCell;
++diff --git a/dist/esm/internal/data-grid/data-grid.js b/dist/esm/internal/data-grid/data-grid.js
++index 26c81003d15ffb5014ff716e3dc3eeebf24b7cf6..310b83e17b51d6f18b84e9cb110f30d87ed5dab5 100644
++--- a/dist/esm/internal/data-grid/data-grid.js
+++++ b/dist/esm/internal/data-grid/data-grid.js
++@@ -373,6 +373,7 @@ const DataGrid = (p, forwardedRef) => {
++             spriteManager,
++             scrolling,
++             hyperWrapping: experimental?.hyperWrapping ?? false,
+++            blitnoiJoin: experimental?.blitnoiJoin,
++             touchMode: lastWasTouch,
++             enqueue: enqueueRef.current,
++             renderStateProvider,
++@@ -439,6 +440,7 @@ const DataGrid = (p, forwardedRef) => {
++         spriteManager,
++         scrolling,
++         experimental?.hyperWrapping,
+++        experimental?.blitnoiJoin,
++         experimental?.renderStrategy,
++         lastWasTouch,
++         renderStateProvider,
++diff --git a/dist/esm/internal/data-grid/render/data-grid-render.js b/dist/esm/internal/data-grid/render/data-grid-render.js
++index abef757880d13b3c2f13c43e90b2c73d54e8482c..9e6ec080d59ebc37f1daebf061c234faedaf18c6 100644
++--- a/dist/esm/internal/data-grid/render/data-grid-render.js
+++++ b/dist/esm/internal/data-grid/render/data-grid-render.js
++@@ -59,7 +59,7 @@ function getLastRow(effectiveColumns, height, totalHeaderHeight, translateX, tra
++     return result;
++ }
++ export function drawGrid(arg, lastArg) {
++-    const { canvasCtx, headerCanvasCtx, width, height, cellXOffset, cellYOffset, translateX, translateY, mappedColumns, enableGroups, freezeColumns, dragAndDropState, theme, drawFocus, headerHeight, groupHeaderHeight, disabledRows, rowHeight, verticalBorder, overrideCursor, isResizing, selection, fillHandle, freezeTrailingRows, rows, getCellContent, getGroupDetails, getRowThemeOverride, isFocused, drawHeaderCallback, prelightCells, drawCellCallback, highlightRegions, resizeCol, imageLoader, lastBlitData, hoverValues, hyperWrapping, hoverInfo, spriteManager, maxScaleFactor, hasAppendRow, touchMode, enqueue, renderStateProvider, getCellRenderer, renderStrategy, bufferACtx, bufferBCtx, damage, minimumCellWidth, resizeIndicator, } = arg;
+++    const { canvasCtx, headerCanvasCtx, width, height, cellXOffset, cellYOffset, translateX, translateY, mappedColumns, enableGroups, freezeColumns, dragAndDropState, theme, drawFocus, headerHeight, groupHeaderHeight, disabledRows, rowHeight, verticalBorder, overrideCursor, isResizing, selection, fillHandle, freezeTrailingRows, rows, getCellContent, getGroupDetails, getRowThemeOverride, isFocused, drawHeaderCallback, prelightCells, drawCellCallback, highlightRegions, resizeCol, imageLoader, lastBlitData, hoverValues, hyperWrapping, blitnoiJoin, hoverInfo, spriteManager, maxScaleFactor, hasAppendRow, touchMode, enqueue, renderStateProvider, getCellRenderer, renderStrategy, bufferACtx, bufferBCtx, damage, minimumCellWidth, resizeIndicator, } = arg;
++     if (width === 0 || height === 0)
++         return;
++     const doubleBuffer = renderStrategy === "double-buffer";
++@@ -262,7 +262,7 @@ export function drawGrid(arg, lastArg) {
++     const spans = drawCells(targetCtx, effectiveCols, mappedColumns, height, totalHeaderHeight, translateX, translateY, cellYOffset, rows, getRowHeight, getCellContent, getGroupDetails, getRowThemeOverride, disabledRows, isFocused, drawFocus, freezeTrailingRows, hasAppendRow, drawRegions, damage, selection, prelightCells, highlightRegions, imageLoader, spriteManager, hoverValues, hoverInfo, drawCellCallback, hyperWrapping, theme, enqueue, renderStateProvider, getCellRenderer, overrideCursor, minimumCellWidth);
++     drawBlanks(targetCtx, effectiveCols, mappedColumns, width, height, totalHeaderHeight, translateX, translateY, cellYOffset, rows, getRowHeight, getRowThemeOverride, selection.rows, disabledRows, freezeTrailingRows, hasAppendRow, drawRegions, damage, theme);
++     drawExtraRowThemes(targetCtx, effectiveCols, cellYOffset, translateX, translateY, width, height, drawRegions, totalHeaderHeight, getRowHeight, getRowThemeOverride, verticalBorder, freezeTrailingRows, rows, theme);
++-    drawGridLines(targetCtx, effectiveCols, cellYOffset, translateX, translateY, width, height, drawRegions, spans, groupHeaderHeight, totalHeaderHeight, getRowHeight, getRowThemeOverride, verticalBorder, freezeTrailingRows, rows, theme);
+++    drawGridLines(targetCtx, effectiveCols, cellYOffset, translateX, translateY, width, height, drawRegions, spans, groupHeaderHeight, totalHeaderHeight, getRowHeight, getRowThemeOverride, verticalBorder, freezeTrailingRows, rows, theme, false, blitnoiJoin);
++     highlightRedraw?.();
++     focusRedraw?.();
++     if (isResizing && resizeIndicator !== "none") {
++diff --git a/dist/esm/internal/data-grid/render/data-grid-render.lines.js b/dist/esm/internal/data-grid/render/data-grid-render.lines.js
++index 8837a7066e529e8b8919ced6777ab980c64c5333..62e487612dbfdea06a6a41f2a96ec62457e8f79b 100644
++--- a/dist/esm/internal/data-grid/render/data-grid-render.lines.js
+++++ b/dist/esm/internal/data-grid/render/data-grid-render.lines.js
++@@ -184,7 +184,7 @@ export function drawExtraRowThemes(ctx, effectiveCols, cellYOffset, translateX,
++     ctx.beginPath();
++ }
++ // lines are effectively drawn on the top left edge of a cell.
++-export function drawGridLines(ctx, effectiveCols, cellYOffset, translateX, translateY, width, height, drawRegions, spans, groupHeaderHeight, totalHeaderHeight, getRowHeight, getRowThemeOverride, verticalBorder, freezeTrailingRows, rows, theme, verticalOnly = false) {
+++export function drawGridLines(ctx, effectiveCols, cellYOffset, translateX, translateY, width, height, drawRegions, spans, groupHeaderHeight, totalHeaderHeight, getRowHeight, getRowThemeOverride, verticalBorder, freezeTrailingRows, rows, theme, verticalOnly = false, blitnoiJoin) {
++     if (spans !== undefined) {
++         ctx.beginPath();
++         ctx.save();
++@@ -232,13 +232,22 @@ export function drawGridLines(ctx, effectiveCols, cellYOffset, translateX, trans
++             const ty = y + translateY;
++             if (ty >= minY && ty <= maxY - 1) {
++                 const rowTheme = getRowThemeOverride?.(row);
++-                toDraw.push({
++-                    x1: minX,
++-                    y1: ty,
++-                    x2: maxX,
++-                    y2: ty,
++-                    color: rowTheme?.horizontalBorderColor ?? rowTheme?.borderColor ?? hColor,
++-                });
+++                const color = rowTheme?.horizontalBorderColor ?? rowTheme?.borderColor ?? hColor;
+++                let start = minX;
+++                if (blitnoiJoin) {
+++                    let columnX = 0.5;
+++                    for (const column of effectiveCols) {
+++                        if (column.width === 0) continue;
+++                        const left = column.sticky ? columnX : columnX + translateX;
+++                        columnX += column.width;
+++                        if (blitnoiJoin(column.sourceIndex, row)) {
+++                            const end = Math.min(maxX, left);
+++                            if (end > start) toDraw.push({ x1: start, y1: ty, x2: end, y2: ty, color });
+++                            start = Math.max(start, left + column.width);
+++                        }
+++                    }
+++                }
+++                if (start < maxX) toDraw.push({ x1: start, y1: ty, x2: maxX, y2: ty, color });
++             }
++             y += getRowHeight(row);
++             row++;
++diff --git a/src/internal/data-grid/data-grid.tsx b/src/internal/data-grid/data-grid.tsx
++index 338a52e108fd75cc127b3e3f6600ccb59d3228c6..bc7dbc2c2c4dc9659fd7015c5f4f8cb364c82d44 100644
++--- a/src/internal/data-grid/data-grid.tsx
+++++ b/src/internal/data-grid/data-grid.tsx
++@@ -255,7 +255,8 @@ export interface DataGridProps {
++               readonly isSubGrid?: boolean;
++               readonly strict?: boolean;
++               readonly scrollbarWidthOverride?: number;
++-              readonly hyperWrapping?: boolean;
+++              readonly blitnoiJoin?: (column: number, row: number) => boolean;
+++    readonly hyperWrapping?: boolean;
++               readonly renderStrategy?: "single-buffer" | "double-buffer" | "direct";
++               /**
++                * Allows providing a custom event target for event listeners.
++@@ -840,6 +841,7 @@ const DataGrid: React.ForwardRefRenderFunction<DataGridRef, DataGridProps> = (p,
++             spriteManager,
++             scrolling,
++             hyperWrapping: experimental?.hyperWrapping ?? false,
+++            blitnoiJoin: experimental?.blitnoiJoin,
++             touchMode: lastWasTouch,
++             enqueue: enqueueRef.current,
++             renderStateProvider,
++@@ -907,6 +909,7 @@ const DataGrid: React.ForwardRefRenderFunction<DataGridRef, DataGridProps> = (p,
++         spriteManager,
++         scrolling,
++         experimental?.hyperWrapping,
+++        experimental?.blitnoiJoin,
++         experimental?.renderStrategy,
++         lastWasTouch,
++         renderStateProvider,
++diff --git a/src/internal/data-grid/render/data-grid-render.lines.ts b/src/internal/data-grid/render/data-grid-render.lines.ts
++index cd4b4cf8d0fa1db276e462fe746aa24f525c9749..6cbf92a66342f9a58757a18d26587003f39ed402 100644
++--- a/src/internal/data-grid/render/data-grid-render.lines.ts
+++++ b/src/internal/data-grid/render/data-grid-render.lines.ts
++@@ -294,7 +294,8 @@ export function drawGridLines(
++     freezeTrailingRows: number,
++     rows: number,
++     theme: FullTheme,
++-    verticalOnly: boolean = false
+++    verticalOnly: boolean = false,
+++    blitnoiJoin?: (column: number, row: number) => boolean
++ ) {
++     if (spans !== undefined) {
++         ctx.beginPath();
++@@ -348,13 +349,22 @@ export function drawGridLines(
++             const ty = y + translateY;
++             if (ty >= minY && ty <= maxY - 1) {
++                 const rowTheme = getRowThemeOverride?.(row);
++-                toDraw.push({
++-                    x1: minX,
++-                    y1: ty,
++-                    x2: maxX,
++-                    y2: ty,
++-                    color: rowTheme?.horizontalBorderColor ?? rowTheme?.borderColor ?? hColor,
++-                });
+++                const color = rowTheme?.horizontalBorderColor ?? rowTheme?.borderColor ?? hColor;
+++                let start = minX;
+++                if (blitnoiJoin) {
+++                    let columnX = 0.5;
+++                    for (const column of effectiveCols) {
+++                        if (column.width === 0) continue;
+++                        const left = column.sticky ? columnX : columnX + translateX;
+++                        columnX += column.width;
+++                        if (blitnoiJoin(column.sourceIndex, row)) {
+++                            const end = Math.min(maxX, left);
+++                            if (end > start) toDraw.push({ x1: start, y1: ty, x2: end, y2: ty, color });
+++                            start = Math.max(start, left + column.width);
+++                        }
+++                    }
+++                }
+++                if (start < maxX) toDraw.push({ x1: start, y1: ty, x2: maxX, y2: ty, color });
++             }
++ 
++             y += getRowHeight(row);
++diff --git a/src/internal/data-grid/render/data-grid-render.ts b/src/internal/data-grid/render/data-grid-render.ts
++index 310c3511d1c2ca862c798e507b0fec7a1e961b27..c2af5ea66e05d69d606f26ae9ef339cc035b584a 100644
++--- a/src/internal/data-grid/render/data-grid-render.ts
+++++ b/src/internal/data-grid/render/data-grid-render.ts
++@@ -152,6 +152,7 @@ export function drawGrid(arg: DrawGridArg, lastArg: DrawGridArg | undefined) {
++         lastBlitData,
++         hoverValues,
++         hyperWrapping,
+++        blitnoiJoin,
++         hoverInfo,
++         spriteManager,
++         maxScaleFactor,
++@@ -716,7 +717,9 @@ export function drawGrid(arg: DrawGridArg, lastArg: DrawGridArg | undefined) {
++         verticalBorder,
++         freezeTrailingRows,
++         rows,
++-        theme
+++        theme,
+++        false,
+++        blitnoiJoin
++     );
++ 
++     highlightRedraw?.();
++diff --git a/src/internal/data-grid/render/draw-grid-arg.ts b/src/internal/data-grid/render/draw-grid-arg.ts
++index 7e3539ee10837106869915aa0db466faba1fff20..f1bd3b33270ea8f4ddbd1b5d1621265003fae6b7 100644
++--- a/src/internal/data-grid/render/draw-grid-arg.ts
+++++ b/src/internal/data-grid/render/draw-grid-arg.ts
++@@ -56,6 +56,7 @@ export interface DrawGridArg {
++     readonly fillHandle: FillHandle;
++     readonly freezeTrailingRows: number;
++     readonly hasAppendRow: boolean;
+++    readonly blitnoiJoin?: (column: number, row: number) => boolean;
++     readonly hyperWrapping: boolean;
++     readonly rows: number;
++     readonly getCellContent: (cell: Item) => InnerGridCell;
+--- a/frontend/app/src/components/DeployButton/DeployButton.tsx
++++ b/frontend/app/src/components/DeployButton/DeployButton.tsx
+@@ -1,3 +1,4 @@
++import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -29,7 +30,7 @@ const DeployButton: FC<IDeployButtonProps> = ({ onClick }) => {
+     <div className="stAppDeployButton" data-testid="stAppDeployButton">
+       <BaseButton kind={BaseButtonKind.HEADER_BUTTON} onClick={onClick}>
+         <DeployButtonContainer>
+-          <span>Deploy</span>
++          <span>{translate("Deploy")}</span>
+         </DeployButtonContainer>
+       </BaseButton>
+     </div>
+--- a/frontend/app/src/components/MainMenu/MainMenu.tsx
++++ b/frontend/app/src/components/MainMenu/MainMenu.tsx
+@@ -1,3 +1,4 @@
++import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -326,7 +327,7 @@ function buildDevItems(
+     {
+       type: "action",
+       key: "rerun",
+-      label: "Rerun",
++      label: translate("Rerun"),
+       onClick: quickRerunCallback,
+       disabled: isServerDisconnected,
+       shortcut: "R",
+@@ -493,7 +494,7 @@ function buildAboutItem(
+       {
+         type: "action",
+         key: "about",
+-        label: "About",
++        label: translate("About"),
+         onClick: aboutCallback,
+       },
+     ]
+@@ -545,7 +546,7 @@ const MenuItemRow = memo(function MenuItemRow({
+     >
+       <StyledMenuItemContent>
+         <StyledMenuItemLabel data-testid="stMainMenuItemLabel">
+-          {item.label}
++          {translate(item.label)}
+         </StyledMenuItemLabel>
+         {item.shortcut && (
+           <StyledMenuItemShortcut>{item.shortcut}</StyledMenuItemShortcut>
+@@ -599,7 +600,7 @@ const ThemeRadioItemRow = memo(function ThemeRadioItemRow({
+       <StyledThemeRadioIcon>
+         <DynamicIcon iconValue={item.icon} size="lg" />
+       </StyledThemeRadioIcon>
+-      {item.label}
++      {translate(item.label)}
+     </StyledThemeRadioItem>
+   )
+ })
+@@ -853,7 +854,9 @@ const MenuContent = memo(function MenuContent({
+         >
+           <StyledMenuVersionRow>
+             <StyledMenuVersionText>
+-              Made with Streamlit v{formatDisplayVersion(streamlitVersion)}
++              {translate("Made with Blitnoï v{version}", {
++                version: formatDisplayVersion(streamlitVersion),
++              })}
+             </StyledMenuVersionText>
+             <CopyButton
+               text={streamlitVersion}
+--- a/frontend/app/src/components/StatusWidget/IconRunning.tsx
++++ b/frontend/app/src/components/StatusWidget/IconRunning.tsx
+@@ -1,3 +1,4 @@
++import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -78,7 +79,7 @@ const IconRunning: React.FC = () => {
+   return (
+     <StyledAppRunningIcon
+       isNewYears={isNewYear}
+-      aria-label="Running..."
++      aria-label={translate("Running...")}
+       role="img"
+       data-testid="stStatusWidgetRunningIcon"
+     >
+--- a/frontend/app/src/components/StatusWidget/StatusWidget.tsx
++++ b/frontend/app/src/components/StatusWidget/StatusWidget.tsx
+@@ -1,3 +1,4 @@
++import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -202,15 +203,23 @@ const StatusWidget: React.FC<StatusWidgetProps> = ({
+             iconValue=":material/info:"
+             color={theme.colors.fadedText60}
+           />
+-          <StyledAppStatusLabel isPrompt>File change.</StyledAppStatusLabel>
++          <StyledAppStatusLabel isPrompt>
++            {translate("File change.")}
++          </StyledAppStatusLabel>
+           <PromptButton
+-            title={<StyledShortcutLabel>Rerun</StyledShortcutLabel>}
++            title={
++              <StyledShortcutLabel>{translate("Rerun")}</StyledShortcutLabel>
++            }
+             disabled={rerunRequested}
+             onClick={handleRerunClick}
+           />
+           {allowRunOnSave && (
+             <PromptButton
+-              title={<StyledShortcutLabel>Always rerun</StyledShortcutLabel>}
++              title={
++                <StyledShortcutLabel>
++                  {translate("Always rerun")}
++                </StyledShortcutLabel>
++              }
+               disabled={rerunRequested}
+               onClick={handleAlwaysRerunClick}
+             />
+--- a/frontend/app/src/components/StatusWidget/getConnectionStateUI.ts
++++ b/frontend/app/src/components/StatusWidget/getConnectionStateUI.ts
+@@ -17,7 +17,7 @@
+ import type { EmotionIcon } from "@emotion-icons/emotion-icon"
+ import { Ellipses, Warning } from "@emotion-icons/open-iconic"
+ 
+-import { ConnectionState } from "@streamlit/connection"
++import { translate, ConnectionState } from "@streamlit/connection"
+ 
+ interface ConnectionStateUI {
+   icon: EmotionIcon
+@@ -26,10 +26,10 @@ interface ConnectionStateUI {
+ }
+ 
+ export const CONNECTING_LABEL = "Connecting"
+-export const CONNECTING_TOOLTIP_TEXT = "Connecting to Streamlit server"
++export const CONNECTING_TOOLTIP_TEXT = "Connecting to Blitnoï server"
+ export const CONNECTING_STATIC_TOOLTIP_TEXT = "Connecting to static app"
+ export const ERROR_LABEL = "Error"
+-export const ERROR_TOOLTIP_TEXT = "Unable to connect to Streamlit server"
++export const ERROR_TOOLTIP_TEXT = "Unable to connect to Blitnoï server"
+ 
+ export function getConnectionStateUI(
+   state: ConnectionState
+@@ -40,16 +40,16 @@ export function getConnectionStateUI(
+     case ConnectionState.CONNECTING:
+       return {
+         icon: Ellipses,
+-        label: CONNECTING_LABEL,
+-        tooltip: CONNECTING_TOOLTIP_TEXT,
++        label: translate(CONNECTING_LABEL),
++        tooltip: translate(CONNECTING_TOOLTIP_TEXT),
+       }
+     case ConnectionState.CONNECTED:
+       return undefined
+     case ConnectionState.STATIC_CONNECTING:
+       return {
+         icon: Ellipses,
+-        label: CONNECTING_LABEL,
+-        tooltip: CONNECTING_STATIC_TOOLTIP_TEXT,
++        label: translate(CONNECTING_LABEL),
++        tooltip: translate(CONNECTING_STATIC_TOOLTIP_TEXT),
+       }
+     case ConnectionState.STATIC_CONNECTED:
+       return undefined
+@@ -57,8 +57,8 @@ export function getConnectionStateUI(
+     default:
+       return {
+         icon: Warning,
+-        label: ERROR_LABEL,
+-        tooltip: ERROR_TOOLTIP_TEXT,
++        label: translate(ERROR_LABEL),
++        tooltip: translate(ERROR_TOOLTIP_TEXT),
+       }
+   }
+ }
+--- a/frontend/app/src/components/StreamlitDialog/StreamlitDialog.tsx
++++ b/frontend/app/src/components/StreamlitDialog/StreamlitDialog.tsx
+@@ -1,3 +1,4 @@
++import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -82,7 +83,7 @@ interface AboutProps {
+ function AboutDialog(props: AboutProps): ReactElement {
+   return (
+     <Modal isOpen onClose={props.onClose}>
+-      <ModalHeader>About</ModalHeader>
++      <ModalHeader>{translate("About")}</ModalHeader>
+       <ModalBody>
+         {props.aboutSectionMd && (
+           <StreamlitMarkdown source={props.aboutSectionMd} allowHTML={false} />
+@@ -119,7 +120,7 @@ function ClearCacheDialog(props: ClearCacheProps): ReactElement {
+   return (
+     <div data-testid="stClearCacheDialog">
+       <Modal isOpen onClose={props.onClose}>
+-        <ModalHeader>Clear caches</ModalHeader>
++        <ModalHeader>{translate("Clear caches")}</ModalHeader>
+         <ModalBody>
+           <StreamlitMarkdown source={clearCacheInfo} allowHTML={false} />
+         </ModalBody>
+@@ -129,13 +130,13 @@ function ClearCacheDialog(props: ClearCacheProps): ReactElement {
+             kind={BaseButtonKind.GHOST}
+             onClick={props.onClose}
+           >
+-            Cancel
++            {translate("Cancel")}
+           </ModalButton>
+           <ModalButton
+             kind={BaseButtonKind.SECONDARY}
+             onClick={props.confirmCallback}
+           >
+-            Clear caches
++            {translate("Clear caches")}
+           </ModalButton>
+         </ModalFooter>
+       </Modal>
+--- a/frontend/app/src/util/AppNavigation.ts
++++ b/frontend/app/src/util/AppNavigation.ts
+@@ -44,7 +44,7 @@ export type SetIconCallback = (icon: string) => void
+ 
+ function getTitle(pageName: string): string {
+   if (!pageName) {
+-    return "Streamlit"
++    return "Blitnoï"
+   }
+ 
+   return pageName
+--- /dev/null
++++ b/frontend/connection/src/BrowserStorage.js
+@@ -0,0 +1,222 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++// Source port of the browser-storage extension; protocol encoding lives elsewhere.
++export const browserStorage = (() => {
++  let seq = 0,
++    prefix = null,
++    session = null,
++    conn = null,
++    queued = null
++
++  const store = () => {
++    try {
++      return window.localStorage
++    } catch {
++      return null
++    }
++  }
++  const snapshot = () => {
++    const s = store(),
++      local = Object.create(null),
++      now = Date.now()
++    if (!s || prefix === null) return { local, ok: !!s }
++    try {
++      const keys = []
++      for (let i = 0; i < s.length; i++) {
++        const k = s.key(i)
++        if (k !== null && k.startsWith(prefix)) keys.push(k)
++      }
++      for (const k of keys) {
++        const raw = s.getItem(k)
++        if (raw === null) continue
++        try {
++          const v = JSON.parse(raw)
++          if (v && typeof v.e === "number" && v.e <= now) {
++            s.removeItem(k)
++            continue
++          }
++        } catch {}
++        local[k.slice(prefix.length)] = raw
++      }
++    } catch {
++      return { local: Object.create(null), ok: false }
++    }
++    return { local, ok: true }
++  }
++  const reason = e =>
++    e && (e.name === "QuotaExceededError" || e.code === 22)
++      ? "quota"
++      : "blocked"
++  const report = (failed, withLocal, rerun) => {
++    const r = {
++      seq,
++      failed,
++      available: { c: navigator.cookieEnabled !== false },
++      rerun,
++    }
++    if (withLocal) {
++      const { local, ok } = snapshot()
++      r.local = local
++      r.available.l =
++        ok && !failed.some(f => f.s === "l" && f.reason === "blocked")
++    }
++    return r
++  }
++  // A disconnected socket must retain failures and snapshot requests from
++  // every report. A snapshot keeps the sequence at which it was captured.
++  const merge = (old, next) => {
++    if (!old) return next
++    const r = {
++      ...next,
++      failed: old.failed.concat(next.failed),
++      available: { ...old.available, ...next.available },
++      rerun: old.rerun || next.rerun,
++    }
++    if (!Object.hasOwn(next, "local") && Object.hasOwn(old, "local")) {
++      r.local = old.local
++      r.seq = old.seq
++    }
++    return r
++  }
++  const send = r => {
++    queued = merge(queued, r)
++    if (conn) {
++      try {
++        conn(JSON.stringify(queued))
++        queued = null
++      } catch {}
++    }
++  }
++  const cookieShows = (name, header) => {
++    if (!/;\s*Path=\/(;|$)/i.test(header)) return true
++    const age = /;\s*Max-Age=(-?\d+)/i.exec(header)
++    if (
++      age
++        ? Number(age[1]) <= 0
++        : (() => {
++            const exp = /;\s*Expires=([^;]*)/i.exec(header)
++            return exp && Date.parse(exp[1]) <= Date.now()
++          })()
++    )
++      return true
++    const expected = header.slice(
++      0,
++      header.indexOf(";") < 0 ? header.length : header.indexOf(";")
++    )
++    return document.cookie.split(";").some(c => c.trim() === expected)
++  }
++  const xsrf = () => {
++    const m = document.cookie.match(/(?:^|;\s*)_streamlit_xsrf=([^;]*)/)
++    return m ? m[1] : ""
++  }
++  const post = async (b, o) => {
++    const controller = new AbortController()
++    const timer = setTimeout(() => controller.abort(), 15000)
++    try {
++      const r = await fetch(o.url, {
++        method: "POST",
++        body: b.session + " " + o.t,
++        credentials: "same-origin",
++        headers: { "X-Xsrftoken": xsrf() },
++        signal: controller.signal,
++      })
++      return r.ok
++    } catch {
++      return false
++    } finally {
++      clearTimeout(timer)
++    }
++  }
++  const apply = b => {
++    if (session !== b.session) {
++      session = b.session
++      seq = 0
++    }
++    if (b.seq <= seq) return
++    if (typeof b.prefix === "string") prefix = b.prefix
++    const failed = []
++    let index = 0
++    const fail = (o, why) =>
++      failed.push({ s: o.s, k: o.k, i: o.i, seq: b.seq, reason: why })
++    const step = () => {
++      while (index < b.ops.length) {
++        const o = b.ops[index++]
++        if (!o || typeof o !== "object") continue
++        try {
++          if (o.s === "l") {
++            const s = store()
++            if (!s || prefix === null) {
++              fail(o, "blocked")
++              continue
++            }
++            if (o.o === "set") s.setItem(prefix + o.k, o.v)
++            else if (o.o === "del") s.removeItem(prefix + o.k)
++            else if (o.o === "clear") {
++              const keys = []
++              for (let i = 0; i < s.length; i++) {
++                const k = s.key(i)
++                if (k !== null && k.startsWith(prefix)) keys.push(k)
++              }
++              keys.forEach(k => s.removeItem(k))
++            }
++          } else if (o.s === "c" && o.o === "set") {
++            document.cookie = o.c
++            if (!cookieShows(o.k, o.c)) fail(o, "refused")
++          } else if (o.s === "c" && o.o === "http") {
++            // Await each response before touching the next cookie or batch:
++            // Set-Cookie completion order otherwise changes the final value.
++            return post(b, o).then(ok => {
++              if (!ok) fail(o, "refused")
++              return step()
++            })
++          }
++        } catch (e) {
++          fail(o, o.s === "l" ? reason(e) : "refused")
++        }
++      }
++      seq = b.seq
++      if (b.snapshot || failed.length || b.ops.some(o => o?.s === "l")) {
++        const r = report(
++          failed,
++          b.snapshot || failed.some(f => f.s === "l"),
++          !!b.snapshot || (failed.length > 0 && !b.quiet)
++        )
++        r.ack = true
++        send(r)
++      }
++    }
++    return step()
++  }
++  return {
++    bind(sendReport) {
++      conn = sendReport
++      if (queued) {
++        const pending = queued
++        queued = null
++        send(pending)
++      }
++    },
++    configure(c) {
++      if (c && typeof c.prefix === "string") {
++        prefix = c.prefix
++        if (conn) send(report([], true, false))
++        else queued ??= report([], true, false)
++      }
++    },
++    async receive(text) {
++      const incoming = JSON.parse(text)
++      if (!Array.isArray(incoming) || incoming.length > 1024)
++        throw new Error("invalid_storage_effect")
++      for (const batch of incoming) {
++        if (
++          !batch ||
++          !Number.isSafeInteger(batch.seq) ||
++          batch.seq <= 0 ||
++          !Array.isArray(batch.ops) ||
++          batch.ops.length > 4096
++        )
++          throw new Error("invalid_storage_effect")
++        await apply(batch)
++      }
++    },
++  }
++})()
+--- /dev/null
++++ b/frontend/connection/src/BuiltinTexts.ts
+@@ -0,0 +1,23 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++let texts: Readonly<Record<string, string>> = Object.create(null)
++export function setBuiltinTexts(json: string): void {
++  const value: unknown = JSON.parse(json)
++  if (
++    !value ||
++    typeof value !== "object" ||
++    Array.isArray(value) ||
++    Object.values(value).some(text => typeof text !== "string")
++  )
++    throw new Error("invalid_builtin_texts")
++  texts = value as Record<string, string>
++}
++export function translate(
++  text: string,
++  values?: Readonly<Record<string, string | number>>
++): string {
++  let result = Object.hasOwn(texts, text) ? texts[text] : text
++  if (values)
++    for (const [name, value] of Object.entries(values))
++      result = result.split(`{${name}}`).join(String(value))
++  return result
++}
+--- a/frontend/connection/src/DoInitPings.tsx
++++ b/frontend/connection/src/DoInitPings.tsx
+@@ -140,22 +140,22 @@ export function doInitPings(
+     if (uri.hostname === "localhost") {
+       retry({
+         message:
+-          "Is Streamlit still running? If you accidentally stopped Streamlit, just restart it in your terminal:",
+-        codeBlock: "streamlit run yourscript.py",
++          "Is Blitnoï still running? If you accidentally stopped Blitnoï, just restart it in your terminal:",
++        codeBlock: "blitnoi run yourscript.py",
+       })
+     } else {
+       retry({
+         message:
+-          "Streamlit server is not responding. Are you connected to the internet?",
++          "Blitnoï server is not responding. Are you connected to the internet?",
+       })
+     }
+   }
+ 
+   const retryWhenIsForbidden = (): void => {
+     retry({
+-      message: `Cannot connect to Streamlit (HTTP status: 403).
++      message: `Cannot connect to Blitnoï (HTTP status: 403).
+ 
+-If you are trying to access a Streamlit app running on another server, this could be due to the app's [CORS](${CORS_ERROR_MESSAGE_DOCUMENTATION_LINK}) settings.`,
++If you are trying to access a Blitnoï app running on another server, this could be due to the app's [CORS](${CORS_ERROR_MESSAGE_DOCUMENTATION_LINK}) settings.`,
+     })
+   }
+ 
+--- a/frontend/connection/src/WebsocketConnection.test.tsx
++++ b/frontend/connection/src/WebsocketConnection.test.tsx
+@@ -451,7 +451,7 @@ describe("doInitPings", () => {
+     expect(MOCK_PING_DATA.retryCallback).toHaveBeenCalledWith(
+       1,
+       expect.objectContaining({
+-        message: expect.stringContaining("Streamlit server is not responding"),
++        message: expect.stringContaining("Blitnoï server is not responding"),
+       }),
+       expect.anything()
+     )
+@@ -491,7 +491,7 @@ describe("doInitPings", () => {
+     )
+   })
+ 
+-  it("calls retry with 'Streamlit server is not responding. Are you connected to the internet?' when there is a network error", async () => {
++  it("calls retry with 'Blitnoï server is not responding. Are you connected to the internet?' when there is a network error", async () => {
+     globalThis.fetch = vi
+       .fn()
+       // First Connection attempt - network error
+@@ -522,7 +522,7 @@ describe("doInitPings", () => {
+       1,
+       {
+         message:
+-          "Streamlit server is not responding. Are you connected to the internet?",
++          "Blitnoï server is not responding. Are you connected to the internet?",
+       },
+       expect.anything()
+     )
+@@ -581,9 +581,9 @@ describe("doInitPings", () => {
+   })
+ 
+   it("calls retry with corresponding fragment when the status is 403 (forbidden)", async () => {
+-    const forbiddenMarkdown = `Cannot connect to Streamlit (HTTP status: 403).
++    const forbiddenMarkdown = `Cannot connect to Blitnoï (HTTP status: 403).
+ 
+-If you are trying to access a Streamlit app running on another server, this could be due to the app's [CORS](${CORS_ERROR_MESSAGE_DOCUMENTATION_LINK}) settings.`
++If you are trying to access a Blitnoï app running on another server, this could be due to the app's [CORS](${CORS_ERROR_MESSAGE_DOCUMENTATION_LINK}) settings.`
+ 
+     globalThis.fetch = vi
+       .fn()
+--- a/frontend/lib/package.json
++++ b/frontend/lib/package.json
+@@ -56,7 +56,7 @@
+     "@emotion/serialize": "^1.1.3",
+     "@emotion/styled": "^11.14.1",
+     "@floating-ui/react": "^0.27.20",
+-    "@glideapps/glide-data-grid": "6.0.4-alpha24",
++    "@glideapps/glide-data-grid": "patch:@glideapps/glide-data-grid@npm%3A6.0.4-alpha24#~/.yarn/patches/@glideapps-glide-data-grid-npm-6.0.4-alpha24-9c1a40557b.patch",
+     "@glideapps/glide-data-grid-cells": "6.0.4-alpha24",
+     "@glideapps/glide-data-grid-source": "6.0.4-alpha24",
+     "@internationalized/date": "^3.12.4",
+--- a/frontend/lib/src/components/core/Block/Block.tsx
++++ b/frontend/lib/src/components/core/Block/Block.tsx
+@@ -618,6 +618,8 @@ export const BlockNodeRenderer = (
+       .form as BlockProto.Form
+     containerElement = (
+       <Form
++        blitnoiFormClear={node.deltaBlock.blitnoiFormClear}
++        blitnoiFormFocus={node.deltaBlock.blitnoiFormFocus}
+         formId={formId}
+         clearOnSubmit={clearOnSubmit}
+         enterToSubmit={enterToSubmit}
+@@ -713,6 +715,7 @@ export const BlockNodeRenderer = (
+     return (
+       <StyledLayoutWrapper
+         data-testid="stLayoutWrapper"
++        data-blitnoi-form={node.deltaBlock.form?.formId}
+         {...{ [STEP_BLOCK_ATTRIBUTE]: isStepBlock ? "true" : undefined }}
+         className={convertKeyToClassName(
+           keyClassOnWrapper ? userKey : undefined
+--- a/frontend/lib/src/components/core/Block/ElementContainer.tsx
++++ b/frontend/lib/src/components/core/Block/ElementContainer.tsx
+@@ -1,3 +1,4 @@
++import { focusFirst } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -20,6 +21,8 @@ import {
+   type ReactNode,
+   Suspense,
+   useContext,
++  useEffect,
++  useRef,
+ } from "react"
+ 
+ import type { ElementNode } from "~lib/AppNode"
+@@ -85,9 +88,23 @@ export const ElementContainer = memo(function ElementContainer({
+   // Like the stale fade, the overlay is off while any element is in fullscreen.
+   const hasPendingSkeleton =
+     node.pendingSkeleton !== undefined && !isFullScreen
++  const focusContainer = useRef<HTMLDivElement>(null)
++  const focusOnMount = useRef(node.element.blitnoiFocus)
++  useEffect(() => {
++    if (!focusOnMount.current) return
++    const deadline = performance.now() + 3000
++    let frame = 0
++    const attempt = (): void => {
++      if (focusContainer.current && focusFirst(focusContainer.current)) return
++      if (performance.now() < deadline) frame = requestAnimationFrame(attempt)
++    }
++    attempt()
++    return () => cancelAnimationFrame(frame)
++  }, [])
+ 
+   return (
+     <StyledElementContainerLayoutWrapper
++      ref={focusContainer}
+       className={[
+         "stElementContainer",
+         "element-container",
+@@ -97,6 +114,7 @@ export const ElementContainer = memo(function ElementContainer({
+         .filter(Boolean)
+         .join(" ")}
+       data-testid="stElementContainer"
++      data-blitnoi-path={node.metadata.deltaPath.join("/")}
+       data-stale={isStale}
+       data-retained={isRetained || undefined}
+       aria-busy={hasPendingSkeleton || undefined}
+--- a/frontend/lib/src/components/core/Block/ElementNodeRenderer.tsx
++++ b/frontend/lib/src/components/core/Block/ElementNodeRenderer.tsx
+@@ -274,6 +274,11 @@ const RawElementNodeRenderer = (
+           isStale={isStale}
+         >
+           <AlertElement
++            blitnoiId={
++              alertProto.blitnoiDescribes
++                ? `blitnoi-error-${alertProto.blitnoiDescribes}`
++                : undefined
++            }
+             icon={alertProto.icon}
+             body={alertProto.body}
+             title={alertProto.title}
+--- a/frontend/lib/src/components/elements/AlertElement/AlertElement.tsx
++++ b/frontend/lib/src/components/elements/AlertElement/AlertElement.tsx
+@@ -34,6 +34,7 @@ import {
+ } from "./styled-components"
+ 
+ export interface AlertElementProps {
++  blitnoiId?: string
+   body: string
+   icon?: string
+   title?: string
+@@ -44,6 +45,7 @@ export interface AlertElementProps {
+  * Display an (error|warning|info|success) box with a Markdown-formatted body.
+  */
+ function AlertElement({
++  blitnoiId,
+   icon,
+   body,
+   title,
+@@ -70,7 +72,7 @@ function AlertElement({
+   // When there's a title: icon+title in header row, body below (column layout).
+   // When no title: icon and body side by side (row layout).
+   return (
+-    <div className="stAlert" data-testid="stAlert">
++    <div className="stAlert" data-testid="stAlert" id={blitnoiId}>
+       <AlertContainer kind={kind}>
+         <StyledAlertContent $hasTitle={hasTitle}>
+           {hasTitle ? (
+--- a/frontend/lib/src/components/elements/PlotlyChart/PlotlyChart.tsx
++++ b/frontend/lib/src/components/elements/PlotlyChart/PlotlyChart.tsx
+@@ -1,3 +1,4 @@
++import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -197,7 +198,9 @@ export function PlotlyChart({
+     // Customize the plotly toolbar:
+     if (disableFullscreenMode !== true) {
+       // Add a fullscreen button to the plotly toolbar:
+-      const fullscreenLabel = isFullScreen ? "Close fullscreen" : "Fullscreen"
++      const fullscreenLabel = isFullScreen
++        ? translate("Close fullscreen")
++        : translate("Fullscreen")
+       config.modeBarButtonsToAdd = [
+         {
+           name: fullscreenLabel,
+--- a/frontend/lib/src/components/elements/Tabs/Tabs.tsx
++++ b/frontend/lib/src/components/elements/Tabs/Tabs.tsx
+@@ -376,7 +376,12 @@ function Tabs(props: Readonly<TabProps>): ReactElement {
+                   // TODO: Update to match React best practices
+                   // eslint-disable-next-line @eslint-react/no-array-index-key
+                   key={index}
+-                  isDisabled={!isStale && isStaleTab}
++                  // The selected tab, which holds the keyboard focus, stays
++                  // enabled while it is stale: disabling it would make React
++                  // Aria move the focus to the tab list without clearing the
++                  // tab's focus state, which then shows a focus ring for good
++                  // at the next key press (docs/specs/tabs_stale_focus.md).
++                  isDisabled={!isStale && isStaleTab && index !== activeTabKey}
+                   $isStale={!isStale && isStaleTab}
+                 >
+                   <StreamlitMarkdown
+--- a/frontend/lib/src/components/elements/Toast/Toast.tsx
++++ b/frontend/lib/src/components/elements/Toast/Toast.tsx
+@@ -136,7 +136,7 @@ function Toast({
+   const sidebarErrorMessage = (
+     <AlertElement
+       kind={Kind.ERROR}
+-      body="Streamlit API Error: `st.toast` cannot be called directly on the sidebar with `st.sidebar.toast`.
++      body="Blitnoï API Error: `st.toast` cannot be called directly on the sidebar with `st.sidebar.toast`.
+         See our `st.toast` API [docs](https://docs.streamlit.io/develop/api-reference/status/st.toast) for more information."
+     />
+   )
+--- a/frontend/lib/src/components/shared/BaseColorPicker/BaseColorPicker.tsx
++++ b/frontend/lib/src/components/shared/BaseColorPicker/BaseColorPicker.tsx
+@@ -1,3 +1,4 @@
++import { rules, type RulesElement } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -69,6 +70,7 @@ SaturationComponent.prototype.getContainerRenderWindow = function () {
+ }
+ 
+ export interface BaseColorPickerProps {
++  blitnoiRules?: RulesElement
+   disabled: boolean
+   width?: number
+   value: string
+@@ -252,6 +254,7 @@ const BaseColorPicker = (props: BaseColorPickerProps): React.ReactElement => {
+     <StyledColorPicker
+       className="stColorPicker"
+       data-testid="stColorPicker"
++      {...rules.group(props.blitnoiRules)}
+       disabled={disabled}
+     >
+       <WidgetLabel
+--- a/frontend/lib/src/components/shared/Dropdown/Selectbox.tsx
++++ b/frontend/lib/src/components/shared/Dropdown/Selectbox.tsx
+@@ -1,3 +1,5 @@
++import { translate } from "@streamlit/connection"
++import { rules, type RulesElement } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -88,6 +90,7 @@ import {
+ import { useSyncComboBoxEnterTargetFocus } from "./useSyncComboBoxEnterTargetFocus"
+ 
+ export interface Props {
++  blitnoiRules?: RulesElement
+   value: string | null | undefined
+   onChange: (value: string | null) => void
+   disabled: boolean
+@@ -236,6 +239,7 @@ const preventInputEvent = (e: React.SyntheticEvent): void => {
+ }
+ 
+ const Selectbox: FC<Props> = ({
++  blitnoiRules,
+   disabled,
+   value: propValue,
+   onChange,
+@@ -702,7 +706,9 @@ const Selectbox: FC<Props> = ({
+     <StyledListBox
+       aria-label={label ?? "Selectbox options"}
+       items={displayOptions}
+-      renderEmptyState={() => <StyledEmptyState>No results</StyledEmptyState>}
++      renderEmptyState={() => (
++        <StyledEmptyState>{translate("No results")}</StyledEmptyState>
++      )}
+     >
+       {renderOption}
+     </StyledListBox>
+@@ -738,9 +744,12 @@ const Selectbox: FC<Props> = ({
+           // isInvalid only set ARIA state on the input and data-invalid on the
+           // group (styled in StyledGroup).
+           isRequired={required}
+-          isInvalid={hasError}
++          isInvalid={!!rules.invalid(blitnoiRules, hasError)}
+           validationBehavior="aria"
+-          aria-describedby={hasError ? errorId : undefined}
++          aria-describedby={rules.describedBy(
++            blitnoiRules,
++            hasError ? errorId : undefined
++          )}
+           // Streamlit owns the filtering (fuzzy / contains / prefix / none),
+           // and passes the already-filtered list to <StyledListBox items=...>.
+           // Without this pass-through, RAC applies its own "contains" filter on
+@@ -791,7 +800,7 @@ const Selectbox: FC<Props> = ({
+             )}
+             {clearable && !isNullOrUndefined(value) && (
+               <StyledClearButton
+-                aria-label="Clear value"
++                aria-label={translate("Clear value")}
+                 slot={null}
+                 isDisabled={selectDisabled}
+                 onPress={handleClearValue}
+@@ -799,7 +808,7 @@ const Selectbox: FC<Props> = ({
+                 <Cancel size={theme.iconSizes.base} aria-hidden="true" />
+               </StyledClearButton>
+             )}
+-            <StyledOpenButton aria-label="Open">
++            <StyledOpenButton aria-label={translate("Open")}>
+               <KeyboardArrowDown
+                 size={theme.iconSizes.lg}
+                 aria-hidden="true"
+--- a/frontend/lib/src/components/shared/ErrorBoundary/ErrorBoundary.tsx
++++ b/frontend/lib/src/components/shared/ErrorBoundary/ErrorBoundary.tsx
+@@ -65,8 +65,8 @@ class ErrorBoundary extends PureComponent<
+             name="Network issue"
+             message={
+               <p>
+-                Cannot load Streamlit frontend code. This can happen when you
+-                update Streamlit while a Streamlit app is running.
++                Cannot load Blitnoï frontend code. This can happen when you
++                update Blitnoï while a Blitnoï app is running.
+                 <br />
+                 To fix this, simply reload this app by pressing{" "}
+                 <StyledInlineCode>F5</StyledInlineCode>,{" "}
+--- a/frontend/lib/src/components/shared/InputInstructions/InputInstructions.tsx
++++ b/frontend/lib/src/components/shared/InputInstructions/InputInstructions.tsx
+@@ -1,3 +1,4 @@
++import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -58,9 +59,11 @@ const InputInstructions = ({
+     const toSubmitFormOrApplyText = inForm ? "submit form" : "apply"
+     if (type === "multiline") {
+       const commandKey = isFromMac() ? "⌘" : "Ctrl"
+-      addMessage(`Press ${commandKey}+Enter to ${toSubmitFormOrApplyText}`)
++      addMessage(
++        translate(`Press ${commandKey}+Enter to ${toSubmitFormOrApplyText}`)
++      )
+     } else if (type === "single") {
+-      addMessage(`Press Enter to ${toSubmitFormOrApplyText}`)
++      addMessage(translate(`Press Enter to ${toSubmitFormOrApplyText}`))
+     }
+   }
+ 
+--- a/frontend/lib/src/components/shared/Radio/Radio.tsx
++++ b/frontend/lib/src/components/shared/Radio/Radio.tsx
+@@ -1,3 +1,5 @@
++import { translate } from "@streamlit/connection"
++import { rules, type RulesElement } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -42,6 +44,7 @@ import {
+ } from "./styled-components"
+ 
+ export interface Props {
++  blitnoiRules?: RulesElement
+   disabled: boolean
+   horizontal: boolean
+   value: number | null
+@@ -54,6 +57,7 @@ export interface Props {
+ }
+ 
+ function Radio({
++  blitnoiRules,
+   disabled,
+   horizontal,
+   value: defaultValue,
+@@ -87,7 +91,9 @@ function Radio({
+   )
+ 
+   const hasOptions = options.length > 0
+-  const cleanedOptions = hasOptions ? options : ["No options to select."]
++  const cleanedOptions = hasOptions
++    ? options
++    : [translate("No options to select.")]
+ 
+   // Only captions that line up with a user option apply. Extra entries and the
+   // no-options placeholder are ignored.
+@@ -126,7 +132,8 @@ function Radio({
+         value={value !== null ? value.toString() : null}
+         isDisabled={shouldDisable}
+         orientation={horizontal ? "horizontal" : "vertical"}
+-        aria-label={label}
++        aria-label={blitnoiRules ? rules.label(blitnoiRules) : label}
++        {...rules.field(blitnoiRules)}
+         data-testid="stRadioGroup"
+         $horizontal={horizontal}
+         $hasCaptions={hasCaptions}
+--- a/frontend/lib/src/components/shared/Toolbar/Toolbar.tsx
++++ b/frontend/lib/src/components/shared/Toolbar/Toolbar.tsx
+@@ -1,3 +1,4 @@
++import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -146,7 +147,7 @@ const Toolbar: React.FC<React.PropsWithChildren<ToolbarProps>> = ({
+         {children}
+         {showFullscreenButton && (
+           <ToolbarAction
+-            label="Fullscreen"
++            label={translate("Fullscreen")}
+             icon={Fullscreen}
+             onClick={() => onExpand()}
+             labelContext={labelContext}
+@@ -154,7 +155,7 @@ const Toolbar: React.FC<React.PropsWithChildren<ToolbarProps>> = ({
+         )}
+         {showCloseFullscreenButton && (
+           <ToolbarAction
+-            label="Close fullscreen"
++            label={translate("Close fullscreen")}
+             icon={FullscreenExit}
+             onClick={() => onCollapse()}
+             labelContext={labelContext}
+--- a/frontend/lib/src/components/shared/UploadedFile/UploadedFileChip.tsx
++++ b/frontend/lib/src/components/shared/UploadedFile/UploadedFileChip.tsx
+@@ -1,3 +1,4 @@
++import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -111,7 +112,7 @@ const UploadedFileChip = ({
+   const errorMessage =
+     fileInfo.status.type === "error"
+       ? fileInfo.status.errorMessage
+-      : "Upload failed"
++      : translate("Upload failed")
+ 
+   const handleChipClick = useCallback(() => {
+     if (canRetry) {
+--- a/frontend/lib/src/components/widgets/AudioInput/AudioInput.tsx
++++ b/frontend/lib/src/components/widgets/AudioInput/AudioInput.tsx
+@@ -1,3 +1,4 @@
++import { rules } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -568,6 +569,7 @@ const AudioInput: React.FC<Props> = ({
+     <StyledAudioInputContainerDiv
+       className="stAudioInput"
+       data-testid="stAudioInput"
++      {...rules.group(element)}
+     >
+       <WidgetLabel
+         label={element.label}
+--- a/frontend/lib/src/components/widgets/ButtonGroup/ButtonGroup.tsx
++++ b/frontend/lib/src/components/widgets/ButtonGroup/ButtonGroup.tsx
+@@ -1,3 +1,4 @@
++import { rules } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -355,6 +356,7 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
+     <StyledButtonGroup
+       className="stButtonGroup"
+       data-testid="stButtonGroup"
++      {...rules.group(element)}
+       containerWidth={containerWidth}
+     >
+       <WidgetLabel
+@@ -380,7 +382,7 @@ function ButtonGroup(props: Readonly<Props>): ReactElement {
+         onSelectionChange={handleSelectionChange}
+         isDisabled={disabled}
+         disallowEmptySelection={required && selectionMode === "single"}
+-        aria-label={element.label}
++        aria-label={rules.label(element)}
+         $isPills={isPills}
+         $containerWidth={containerWidth}
+         $wrap={wrap}
+--- a/frontend/lib/src/components/widgets/CameraInput/CameraInput.tsx
++++ b/frontend/lib/src/components/widgets/CameraInput/CameraInput.tsx
+@@ -1,3 +1,5 @@
++import { translate } from "@streamlit/connection"
++import { rules } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -611,6 +613,7 @@ const CameraInput = ({
+     <StyledCameraInput
+       className="stCameraInput"
+       data-testid="stCameraInput"
++      {...rules.group(element)}
+       ref={elementRef}
+     >
+       <WidgetLabel
+@@ -643,7 +646,7 @@ const CameraInput = ({
+             disabled={!!progress || disabled}
+           >
+             {progress ? (
+-              "Uploading..."
++              translate("Uploading...")
+             ) : (
+               <StyledSpan>
+                 <Icon content={X} margin="0 xs 0 0" size="sm" /> Clear photo
+--- a/frontend/lib/src/components/widgets/CameraInput/SwitchFacingModeButton.tsx
++++ b/frontend/lib/src/components/widgets/CameraInput/SwitchFacingModeButton.tsx
+@@ -1,3 +1,4 @@
++import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -41,11 +42,14 @@ const SwitchFacingModeButton = ({
+ }: SwitchFacingModeButtonProps): ReactElement => {
+   return (
+     <StyledSwitchFacingModeButton data-testid="stCameraInputSwitchButton">
+-      <Tooltip content="Switch camera" placement={Placement.TOP_RIGHT}>
++      <Tooltip
++        content={translate("Switch camera")}
++        placement={Placement.TOP_RIGHT}
++      >
+         <BaseButton
+           kind={BaseButtonKind.MINIMAL}
+           onClick={switchFacingMode}
+-          aria-label="Switch camera"
++          aria-label={translate("Switch camera")}
+         >
+           <Icon
+             content={SwitchCamera}
+--- a/frontend/lib/src/components/widgets/CameraInput/WebcamComponent.tsx
++++ b/frontend/lib/src/components/widgets/CameraInput/WebcamComponent.tsx
+@@ -1,3 +1,4 @@
++import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -199,7 +200,7 @@ const WebcamComponent = ({
+           clearPhotoInProgress
+         }
+       >
+-        Take Photo
++        {translate("Take Photo")}
+       </CameraInputButton>
+     </StyledCameraInput>
+   )
+--- a/frontend/lib/src/components/widgets/ChatInput/fileUpload/ChatFileUploadButton.tsx
++++ b/frontend/lib/src/components/widgets/ChatInput/fileUpload/ChatFileUploadButton.tsx
+@@ -1,3 +1,4 @@
++import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -69,7 +70,9 @@ const ChatFileUploadButton = ({
+ 
+   // Build tooltip content with file types if specified
+   const getTooltipContent = (): string => {
+-    const baseText = `Upload or drag and drop ${getUploadDescription(acceptFile)}`
++    const baseText = translate(
++      `Upload or drag and drop ${getUploadDescription(acceptFile)}`
++    )
+     if (fileTypes && fileTypes.length > 0) {
+       return `${baseText} (${formatTypesForDisplay(fileTypes)})`
+     }
+@@ -91,7 +94,7 @@ const ChatFileUploadButton = ({
+         <StyledSendIconButton
+           type="button"
+           disabled={disabled}
+-          aria-label={`Upload ${getUploadDescription(acceptFile)}`}
++          aria-label={translate(`Upload ${getUploadDescription(acceptFile)}`)}
+         >
+           <Icon content={Add} size="xl" color="inherit" />
+         </StyledSendIconButton>
+--- a/frontend/lib/src/components/widgets/ChatInput/fileUpload/createDropHandler.ts
++++ b/frontend/lib/src/components/widgets/ChatInput/fileUpload/createDropHandler.ts
+@@ -1,3 +1,4 @@
++import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -153,7 +154,7 @@ export const createDropHandler =
+           errors: [
+             {
+               code: FileErrorCode.TooManyFiles,
+-              message: "Only one file is allowed.",
++              message: translate("Only one file is allowed."),
+             },
+           ],
+         })),
+--- a/frontend/lib/src/components/widgets/ChatInput/fileUpload/fileUploadUtils.ts
++++ b/frontend/lib/src/components/widgets/ChatInput/fileUpload/fileUploadUtils.ts
+@@ -1,3 +1,4 @@
++import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -67,7 +68,9 @@ export const validateFileType = (
+ 
+   return {
+     isValid: false,
+-    errorMessage: `${file.type || "This type of"} files are not allowed.`,
++    errorMessage: file.type
++      ? translate("{type} files are not allowed.", { type: file.type })
++      : translate("This type of files are not allowed."),
+   }
+ }
+ 
+--- a/frontend/lib/src/components/widgets/Checkbox/Checkbox.tsx
++++ b/frontend/lib/src/components/widgets/Checkbox/Checkbox.tsx
+@@ -1,3 +1,4 @@
++import { rules } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -138,7 +139,8 @@ function Checkbox({
+         isSelected={value}
+         isDisabled={disabled}
+         onChange={handleChange}
+-        aria-label={element.label}
++        aria-label={rules.label(element)}
++        {...rules.field(element)}
+       >
+         <StyledSwitchButton $truncate={truncate}>
+           {({ isSelected, isHovered, isDisabled: isDisab }) => (
+@@ -168,7 +170,8 @@ function Checkbox({
+       isSelected={value}
+       isDisabled={disabled}
+       onChange={handleChange}
+-      aria-label={element.label}
++      aria-label={rules.label(element)}
++      {...rules.field(element)}
+     >
+       <StyledCheckboxButton $truncate={truncate}>
+         {({ isSelected, isFocusVisible, isHovered, isDisabled: isDisab }) => (
+--- a/frontend/lib/src/components/widgets/ColorPicker/ColorPicker.tsx
++++ b/frontend/lib/src/components/widgets/ColorPicker/ColorPicker.tsx
+@@ -119,6 +119,7 @@ const ColorPicker: FC<Props> = ({
+ 
+   return (
+     <BaseColorPicker
++      blitnoiRules={element}
+       label={element.label}
+       labelVisibility={labelVisibilityProtoValueToEnum(
+         element.labelVisibility?.value
+--- a/frontend/lib/src/components/widgets/DataFrame/DataFrame.tsx
++++ b/frontend/lib/src/components/widgets/DataFrame/DataFrame.tsx
+@@ -1,3 +1,4 @@
++import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -779,6 +780,39 @@ function DataFrame({
+     columns,
+     element.placeholder ?? undefined
+   )
++
++  // Only presentation is sparsified; clipboard/export keep complete labels.
++  const joinsIndex = useCallback(
++    (columnIndex: number, row: number): boolean => {
++      if (
++        element.blitnoiSparsify !== "index" &&
++        element.blitnoiSparsify !== "all"
++      )
++        return false
++      const column = columns[columnIndex]
++      if (!column?.isIndex || row <= 0 || row >= numRows) return false
++      const levels = columns.filter(item => item.isIndex)
++      const innermost = Math.max(...levels.map(item => item.indexNumber))
++      if (column.indexNumber >= innermost) return false
++      for (let level = 0; level <= column.indexNumber; level++) {
++        const index = columns.findIndex(
++          item => item.isIndex && item.indexNumber === level
++        )
++        if (index < 0) return false
++        const previous = getCellContent([index, row - 1])
++        const current = getCellContent([index, row])
++        if (
++          !("displayData" in previous) ||
++          !("displayData" in current) ||
++          previous.displayData !== current.displayData
++        )
++          return false
++      }
++      return true
++    },
++    [element.blitnoiSparsify, columns, numRows, getCellContent]
++  )
++
+   const { provideEditor } = useCustomEditors()
+   // Callback that can be used to configure the column menu for the columns
+   const configureColumnMenu = useCallback(
+@@ -1118,7 +1152,7 @@ function DataFrame({
+         )}
+         {canDeleteRows && isRowSelected && (
+           <ToolbarAction
+-            label="Delete row(s)"
++            label={translate("Delete row(s)")}
+             icon={Delete}
+             onClick={() => {
+               if (onDelete) {
+@@ -1131,7 +1165,7 @@ function DataFrame({
+         )}
+         {canAddRows && !isRowSelected && (
+           <ToolbarAction
+-            label="Add row"
++            label={translate("Add row")}
+             icon={Add}
+             onClick={() => {
+               if (onRowAppended) {
+@@ -1157,7 +1191,7 @@ function DataFrame({
+             onClose={handleCloseColumnVisibilityMenu}
+           >
+             <ToolbarAction
+-              label="Show/hide columns"
++              label={translate("Show/hide columns")}
+               icon={Visibility}
+               onClick={handleToggleColumnVisibilityMenu}
+               labelContext={accessibleName}
+@@ -1166,7 +1200,7 @@ function DataFrame({
+         )}
+         {canExportCsv && (
+           <ToolbarAction
+-            label="Download as CSV"
++            label={translate("Download as CSV")}
+             icon={FileDownload}
+             onClick={exportToCsv}
+             labelContext={accessibleName}
+@@ -1174,7 +1208,7 @@ function DataFrame({
+         )}
+         {canSearch && (
+           <ToolbarAction
+-            label="Search"
++            label={translate("Search")}
+             icon={Search}
+             onClick={() => {
+               if (!showSearch) {
+@@ -1394,6 +1428,10 @@ function DataFrame({
+             // Deactivate the native scrollbar override to optimize our
+             // scrollbars to always behave like overlay scrollbars.
+             scrollbarWidthOverride: 0,
++            blitnoiJoin: element.blitnoiSparsify
++              ? (col, row) =>
++                  joinsIndex(col - (isRowSelectionActivated ? 1 : 0), row)
++              : undefined,
+             // Add negative padding to the right and bottom to allow the scrollbars
+             // to overlay the table:
+             paddingBottom: hasHorizontalScroll
+@@ -1403,7 +1441,18 @@ function DataFrame({
+           }}
+           provideEditor={provideEditor}
+           // Apply custom rendering (e.g. for missing or required cells):
+-          drawCell={drawCell}
++          drawCell={(args, draw) => {
++            const fill = (args as typeof args & { cellFillColor?: string })
++              .cellFillColor
++            if (
++              !args.highlighted &&
++              (fill === undefined || fill === args.theme.bgCell) &&
++              joinsIndex(args.col, args.row)
++            )
++              return
++            if (drawCell) drawCell(args, draw)
++            else draw()
++          }}
+           // Add support for additional cells:
+           customRenderers={customRenderers}
+           // Custom image editor to render single images:
+--- a/frontend/lib/src/components/widgets/DataFrame/columns/utils.ts
++++ b/frontend/lib/src/components/widgets/DataFrame/columns/utils.ts
+@@ -69,6 +69,7 @@ export interface BaseColumnProps {
+   /** The initial width of the column. */
+   readonly width?: number
+   /** A help text that is displayed on hovering the column header. */
++  readonly blitnoiTooltip?: number
+   readonly help?: string
+   /**
+    * Configuration options related to the column type.
+--- a/frontend/lib/src/components/widgets/DataFrame/hooks/useColumnLoader.ts
++++ b/frontend/lib/src/components/widgets/DataFrame/hooks/useColumnLoader.ts
+@@ -71,6 +71,7 @@ const LOG = getLogger("useColumnLoader")
+  * This will be eventually replaced with a proto message.
+  */
+ export interface ColumnConfigProps {
++  blitnoi_tooltip?: number
+   label?: string
+   width?: "small" | "medium" | "large" | number
+   help?: string
+@@ -230,6 +231,7 @@ export function applyColumnConfig(
+     contentAlignment: parseAlignmentConfig(columnConfig.alignment),
+     defaultValue: columnConfig.default,
+     help: columnConfig.help,
++    blitnoiTooltip: columnConfig.blitnoi_tooltip,
+   } as BaseColumnProps)
+ }
+ 
+--- a/frontend/lib/src/components/widgets/DataFrame/hooks/useDataLoader.ts
++++ b/frontend/lib/src/components/widgets/DataFrame/hooks/useDataLoader.ts
+@@ -105,12 +105,23 @@ function useDataLoader(
+         const arrowCell = data.getCell(originalRow, originalCol)
+         const styledCell = getStyledCell(data, originalRow, originalCol)
+ 
+-        return getCellFromArrow(
++        let cell: GridCell & { tooltip?: string } = getCellFromArrow(
+           column,
+           arrowCell,
+           styledCell,
+           data.styler?.cssStyles
+         )
++        const tooltipColumn = column.blitnoiTooltip
++        if (
++          Number.isInteger(tooltipColumn) &&
++          tooltipColumn! >= 0 &&
++          !("isError" in cell && cell.isError)
++        ) {
++          const value = data.getCell(originalRow, tooltipColumn!).content
++          if (value != null && String(value) !== "")
++            cell = { ...cell, tooltip: String(value) }
++        }
++        return cell
+       } catch (error) {
+         return getErrorCell(
+           "Error during cell creation",
+--- a/frontend/lib/src/components/widgets/DataFrame/hooks/useLazyDataLoader.ts
++++ b/frontend/lib/src/components/widgets/DataFrame/hooks/useLazyDataLoader.ts
+@@ -14,7 +14,7 @@
+  * limitations under the License.
+  */
+ 
+-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
++import { useCallback, useEffect, useMemo, useState } from "react"
+ 
+ import {
+   type GridCell,
+@@ -38,7 +38,7 @@ import { Quiver } from "~lib/dataframes/Quiver"
+ import { useDebouncedCallback } from "~lib/hooks/useDebouncedCallback"
+ 
+ /** Debounce window for chunk requests during rapid scrolling. */
+-const CHUNK_REQUEST_DEBOUNCE_MS = 150
++const CHUNK_REQUEST_DEBOUNCE_MS = -2
+ 
+ /** Maximum chunk operations this hook may have in flight at once. */
+ const MAX_CONCURRENT_CHUNK_REQUESTS = 4
+@@ -79,6 +79,8 @@ interface UseLazyDataLoaderReturn {
+ interface LazyLoaderController {
+   cache: LazyDataframeCache
+   inFlight: Set<number>
++  active: boolean
++  wake?: () => void
+ }
+ 
+ /**
+@@ -133,7 +135,7 @@ function useLazyDataLoader({
+     if (sortKey === "") {
+       cache.addChunk(0, initialChunk)
+     }
+-    return { cache, inFlight: new Set<number>() }
++    return { cache, inFlight: new Set<number>(), active: true }
+     // eslint-disable-next-line react-hooks/exhaustive-deps -- sortKey captures sortState
+   }, [sourceId, effectivePageSize, sortKey, initialChunk])
+ 
+@@ -179,7 +181,7 @@ function useLazyDataLoader({
+         .then(response => {
+           inFlight.delete(chunkIndex)
+           // Ignore responses for a source superseded by a rerun.
+-          if (response.sourceId !== sourceId) {
++          if (!controller.active || response.sourceId !== sourceId) {
+             return
+           }
+           if (!response.arrowData?.data) {
+@@ -195,12 +197,14 @@ function useLazyDataLoader({
+         })
+         .catch((error: unknown) => {
+           inFlight.delete(chunkIndex)
++          if (!controller.active) return
+           cache.setFailed(
+             chunkIndex,
+             error instanceof Error ? error.message : String(error)
+           )
+           bumpCacheVersion()
+         })
++        .finally(() => controller.wake?.())
+     },
+     [
+       controller,
+@@ -214,16 +218,17 @@ function useLazyDataLoader({
+ 
+   // Debounce the actual network requests so rapid scrolling doesn't fire a
+   // request for every chunk the user scrolls past.
+-  const pendingRef = useRef<Set<number>>(new Set())
++  const pendingRef = useMemo(
++    () => ({ current: new Set<number>() }),
++    [controller]
++  )
+   const { debouncedCallback: flushPendingRequests } = useDebouncedCallback(
+     () => {
+-      const indices = Array.from(pendingRef.current)
+-      pendingRef.current.clear()
+-      const availableSlots = Math.max(
+-        0,
+-        MAX_CONCURRENT_CHUNK_REQUESTS - controller.inFlight.size
+-      )
+-      indices.slice(0, availableSlots).forEach(requestChunk)
++      for (const index of pendingRef.current) {
++        if (controller.inFlight.size >= MAX_CONCURRENT_CHUNK_REQUESTS) break
++        pendingRef.current.delete(index)
++        requestChunk(index)
++      }
+     },
+     CHUNK_REQUEST_DEBOUNCE_MS
+   )
+@@ -240,8 +245,14 @@ function useLazyDataLoader({
+   // source, page size, or sort changes, so stale indices can't spill into the
+   // new request cycle (they would target a different cache/sort).
+   useEffect(() => {
+-    pendingRef.current.clear()
+-  }, [sourceId, effectivePageSize, sortKey])
++    controller.active = true
++    controller.wake = flushPendingRequests
++    return (): void => {
++      controller.active = false
++      controller.wake = undefined
++      pendingRef.current.clear()
++    }
++  }, [controller, pendingRef, flushPendingRequests])
+ 
+   const getCellContent = useCallback(
+     ([col, row]: Item): GridCell => {
+--- a/frontend/lib/src/components/widgets/DataFrame/hooks/useWidgetState.test.ts
++++ b/frontend/lib/src/components/widgets/DataFrame/hooks/useWidgetState.test.ts
+@@ -15,7 +15,7 @@
+  */
+ 
+ import { CompactSelection } from "@glideapps/glide-data-grid"
+-import { act, renderHook } from "@testing-library/react"
++import { act, renderHook, waitFor } from "@testing-library/react"
+ import { Field, Utf8 } from "apache-arrow"
+ 
+ import { Dataframe as DataframeProto } from "@streamlit/protobuf"
+@@ -147,7 +147,8 @@ describe("useWidgetState hook", () => {
+   })
+ 
+   describe("syncEditState", () => {
+-    it("syncs editing state to widget manager with debounce", () => {
++    it("coalesces editing commits at the next task boundary", async () => {
++      vi.useRealTimers()
+       const mockWidgetMgr = createMockWidgetMgr()
+       const columns = [createMockColumn("col1", 0)]
+ 
+@@ -183,13 +184,9 @@ describe("useWidgetState hook", () => {
+       // Should not have called setStringValue yet due to debounce
+       expect(mockWidgetMgr.setStringValue).not.toHaveBeenCalled()
+ 
+-      // Advance timers to trigger debounce
+-      act(() => {
+-        vi.advanceTimersByTime(200)
+-      })
+-
+-      // Now it should have been called once (debounce coalesces multiple calls)
+-      expect(mockWidgetMgr.setStringValue).toHaveBeenCalledTimes(1)
++      await waitFor(() =>
++        expect(mockWidgetMgr.setStringValue).toHaveBeenCalledTimes(1)
++      )
+     })
+ 
+     it("does not throw if widgetMgr is undefined", () => {
+--- a/frontend/lib/src/components/widgets/DataFrame/hooks/useWidgetState.ts
++++ b/frontend/lib/src/components/widgets/DataFrame/hooks/useWidgetState.ts
+@@ -40,7 +40,7 @@ import EditingState, { getColumnName } from "./EditingState"
+ 
+ // Debounce time for triggering a widget state update
+ // This prevents rapid updates to the widget state.
+-export const DEBOUNCE_TIME_MS = 150
++export const DEBOUNCE_TIME_MS = -1
+ 
+ /**
+  * Selection JSON persisted on the widget. The arrays are optional because a
+--- a/frontend/lib/src/components/widgets/DataFrame/menus/ColumnVisibilityMenu.tsx
++++ b/frontend/lib/src/components/widgets/DataFrame/menus/ColumnVisibilityMenu.tsx
+@@ -1,3 +1,4 @@
++import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -210,7 +211,7 @@ const ColumnVisibilityMenu: React.FC<ColumnVisibilityMenuProps> = ({
+                 }
+               >
+                 <CheckboxItem
+-                  label={"Select all"}
++                  label={translate("Select all")}
+                   isIndeterminate={isIndeterminate}
+                   initialValue={allChecked}
+                   onChange={checked => {
+--- a/frontend/lib/src/components/widgets/DateInput/DateInput.tsx
++++ b/frontend/lib/src/components/widgets/DateInput/DateInput.tsx
+@@ -496,6 +496,7 @@ function DateInput({
+       </WidgetLabel>
+       {element.isRange ? (
+         <RangeDateInput
++          blitnoiRules={element}
+           startValue={rangeStartValue}
+           endValue={rangeEndValue}
+           onChange={handleRangeChange}
+@@ -521,6 +522,7 @@ function DateInput({
+         />
+       ) : (
+         <SingleDateInput
++          blitnoiRules={element}
+           value={singleValue}
+           onChange={handleSingleChange}
+           minDate={minDateCalendar}
+--- a/frontend/lib/src/components/widgets/DateInput/RangeDateInput.tsx
++++ b/frontend/lib/src/components/widgets/DateInput/RangeDateInput.tsx
+@@ -1,3 +1,5 @@
++import { translate } from "@streamlit/connection"
++import { rules, type RulesElement } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -118,6 +120,7 @@ const POPOVER_EXCLUDE_SELECTORS = [
+ ] as const
+ 
+ interface RangeDateInputProps {
++  blitnoiRules?: RulesElement
+   startValue: CalendarDate | null
+   endValue: CalendarDate | null
+   onChange: (dates: CalendarDate[]) => void
+@@ -412,6 +415,7 @@ function hasPartiallyTypedField(container: HTMLElement | null): boolean {
+ }
+ 
+ function RangeDateInput({
++  blitnoiRules,
+   startValue,
+   endValue,
+   onChange,
+@@ -1448,8 +1452,11 @@ function RangeDateInput({
+                   // segment text when the controlled value has not changed.
+                   key={formResetKey}
+                   aria-label={`${label} start date`}
+-                  aria-describedby={error !== null ? errorId : undefined}
+-                  isInvalid={error !== null}
++                  aria-describedby={rules.describedBy(
++                    blitnoiRules,
++                    error !== null ? errorId : undefined
++                  )}
++                  isInvalid={!!rules.invalid(blitnoiRules, error !== null)}
+                   // Keep invalid state tied to Streamlit's error, not native
+                   // constraint validation. Required is exposed on the field
+                   // group that contains the focused segments, not via RAC
+@@ -1476,8 +1483,11 @@ function RangeDateInput({
+                 <DateField
+                   key={formResetKey}
+                   aria-label={`${label} end date`}
+-                  aria-describedby={error !== null ? errorId : undefined}
+-                  isInvalid={error !== null}
++                  aria-describedby={rules.describedBy(
++                    blitnoiRules,
++                    error !== null ? errorId : undefined
++                  )}
++                  isInvalid={!!rules.invalid(blitnoiRules, error !== null)}
+                   validationBehavior="aria"
+                   value={displayEnd}
+                   onChange={handleEndFieldChange}
+@@ -1554,7 +1564,9 @@ function RangeDateInput({
+             onKeyDown={handlePopoverKeyDown}
+             role={isCalendarActive ? "dialog" : undefined}
+             aria-modal={isCalendarActive ? "true" : undefined}
+-            aria-label={isCalendarActive ? "Choose date range" : undefined}
++            aria-label={
++              isCalendarActive ? translate("Choose date range") : undefined
++            }
+             aria-describedby={isCalendarActive ? popoverDescId : undefined}
+           >
+             {isCalendarActive && (
+@@ -1565,7 +1577,7 @@ function RangeDateInput({
+             )}
+             <I18nProvider locale={safeLocale}>
+               <StyledRangeCalendarRoot
+-                aria-label="Choose date range"
++                aria-label={translate("Choose date range")}
+                 value={calendarValue}
+                 onChange={handleCalendarChange}
+                 commitBehavior="reset"
+@@ -1598,11 +1610,13 @@ function RangeDateInput({
+                 ref={quickSelectRef}
+                 data-testid="stDateInputQuickSelect"
+               >
+-                <StyledQuickSelectLabel>Date range</StyledQuickSelectLabel>
++                <StyledQuickSelectLabel>
++                  {translate("Date range")}
++                </StyledQuickSelectLabel>
+                 <StyledQuickSelectTrigger
+                   ref={setQuickSelectTrigger}
+                   $isPlaceholder={!activePreset}
+-                  aria-label="Quick select a date range"
++                  aria-label={translate("Quick select a date range")}
+                   aria-expanded={isQuickSelectOpen}
+                   aria-haspopup="listbox"
+                   onPress={() => setIsQuickSelectOpen(prev => !prev)}
+@@ -1628,7 +1642,7 @@ function RangeDateInput({
+                   {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions */}
+                   <div onKeyDown={handleQuickSelectKeyDown}>
+                     <StyledDropdownListBox
+-                      aria-label="Quick select a date range"
++                      aria-label={translate("Quick select a date range")}
+                       selectionMode="single"
+                       disallowEmptySelection={!clearable}
+                       selectedKeys={activePreset ? [activePreset.id] : []}
+--- a/frontend/lib/src/components/widgets/DateInput/SingleDateInput.tsx
++++ b/frontend/lib/src/components/widgets/DateInput/SingleDateInput.tsx
+@@ -1,3 +1,5 @@
++import { translate } from "@streamlit/connection"
++import { rules, type RulesElement } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -96,6 +98,7 @@ const POPOVER_EXCLUDE_SELECTORS = [
+ ] as const
+ 
+ interface SingleDateInputProps {
++  blitnoiRules?: RulesElement
+   value: CalendarDate | null
+   onChange: (value: CalendarDate | null) => void
+   minDate: CalendarDate
+@@ -184,6 +187,7 @@ function shouldNotifySinglePending(
+ }
+ 
+ function SingleDateInput({
++  blitnoiRules,
+   value,
+   onChange,
+   minDate,
+@@ -800,8 +804,11 @@ function SingleDateInput({
+                 // segment text when the controlled value has not changed.
+                 key={`${formResetKey}-${fieldGeneration}`}
+                 aria-label={label}
+-                aria-describedby={error !== null ? errorId : undefined}
+-                isInvalid={error !== null}
++                aria-describedby={rules.describedBy(
++                  blitnoiRules,
++                  error !== null ? errorId : undefined
++                )}
++                isInvalid={!!rules.invalid(blitnoiRules, error !== null)}
+                 // Keep invalid state tied to Streamlit's error, not native
+                 // constraint validation. Required is exposed on the field
+                 // group that contains the focused segments, not via RAC
+@@ -877,7 +884,9 @@ function SingleDateInput({
+             onKeyDown={handleCalendarKeyDown}
+             role={isCalendarActive ? "dialog" : undefined}
+             aria-modal={isCalendarActive ? "true" : undefined}
+-            aria-label={isCalendarActive ? "Choose date" : undefined}
++            aria-label={
++              isCalendarActive ? translate("Choose date") : undefined
++            }
+             aria-describedby={isCalendarActive ? popoverDescId : undefined}
+           >
+             {isCalendarActive && (
+@@ -890,7 +899,7 @@ function SingleDateInput({
+                 fixed en-US). safeLocale guards against malformed tags. */}
+             <I18nProvider locale={safeLocale}>
+               <StyledCalendarRoot
+-                aria-label="Choose date"
++                aria-label={translate("Choose date")}
+                 value={displayValue}
+                 onChange={handleCalendarChange}
+                 minValue={minDate}
+--- a/frontend/lib/src/components/widgets/DateInput/dateInputUtils.ts
++++ b/frontend/lib/src/components/widgets/DateInput/dateInputUtils.ts
+@@ -1,3 +1,4 @@
++import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -195,26 +196,34 @@ export interface QuickSelectPreset {
+ export function getQuickSelectPresets(): QuickSelectPreset[] {
+   const end = today(getLocalTimeZone())
+   return [
+-    { id: "pastWeek", label: "Past Week", start: end.subtract({ weeks: 1 }) },
++    {
++      id: "pastWeek",
++      label: translate("Past Week"),
++      start: end.subtract({ weeks: 1 }),
++    },
+     {
+       id: "pastMonth",
+-      label: "Past Month",
++      label: translate("Past Month"),
+       start: end.subtract({ months: 1 }),
+     },
+     {
+       id: "pastThreeMonths",
+-      label: "Past 3 Months",
++      label: translate("Past 3 Months"),
+       start: end.subtract({ months: 3 }),
+     },
+     {
+       id: "pastSixMonths",
+-      label: "Past 6 Months",
++      label: translate("Past 6 Months"),
+       start: end.subtract({ months: 6 }),
+     },
+-    { id: "pastYear", label: "Past Year", start: end.subtract({ years: 1 }) },
++    {
++      id: "pastYear",
++      label: translate("Past Year"),
++      start: end.subtract({ years: 1 }),
++    },
+     {
+       id: "pastTwoYears",
+-      label: "Past 2 Years",
++      label: translate("Past 2 Years"),
+       start: end.subtract({ years: 2 }),
+     },
+   ].map(({ id, label, start }) => ({ id, label, start, end }))
+--- a/frontend/lib/src/components/widgets/DateTimeInput/DateTimeInput.tsx
++++ b/frontend/lib/src/components/widgets/DateTimeInput/DateTimeInput.tsx
+@@ -436,6 +436,7 @@ function DateTimeInput({
+         )}
+       </WidgetLabel>
+       <SingleDateTimeInput
++        blitnoiRules={element}
+         value={currentValue}
+         onChange={handleChange}
+         minDateTime={minDateTime}
+--- a/frontend/lib/src/components/widgets/DateTimeInput/SingleDateTimeInput.tsx
++++ b/frontend/lib/src/components/widgets/DateTimeInput/SingleDateTimeInput.tsx
+@@ -1,3 +1,5 @@
++import { translate } from "@streamlit/connection"
++import { rules, type RulesElement } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -104,6 +106,7 @@ const POPOVER_EXCLUDE_SELECTORS = [
+ ] as const
+ 
+ interface SingleDateTimeInputProps {
++  blitnoiRules?: RulesElement
+   value: CalendarDateTime | null
+   /** Commits a value. Returns false when the parent rejects it (e.g. a
+    * required field committed empty). */
+@@ -148,6 +151,7 @@ interface SingleDateTimeInputProps {
+ }
+ 
+ function SingleDateTimeInput({
++  blitnoiRules,
+   value,
+   onChange,
+   minDateTime,
+@@ -1023,8 +1027,11 @@ function SingleDateTimeInput({
+                 // commit.
+                 key={resetKey}
+                 aria-label={label}
+-                aria-describedby={error !== null ? errorId : undefined}
+-                isInvalid={error !== null}
++                aria-describedby={rules.describedBy(
++                  blitnoiRules,
++                  error !== null ? errorId : undefined
++                )}
++                isInvalid={!!rules.invalid(blitnoiRules, error !== null)}
+                 // Keep invalid state tied to Streamlit's error, not native
+                 // constraint validation. Required is exposed on the field
+                 // group that contains the focused segments, not via RAC
+@@ -1106,7 +1113,9 @@ function SingleDateTimeInput({
+             onKeyDown={handleCalendarKeyDown}
+             role={isCalendarActive ? "dialog" : undefined}
+             aria-modal={isCalendarActive ? "true" : undefined}
+-            aria-label={isCalendarActive ? "Choose date and time" : undefined}
++            aria-label={
++              isCalendarActive ? translate("Choose date and time") : undefined
++            }
+             aria-describedby={isCalendarActive ? popoverDescId : undefined}
+           >
+             {isCalendarActive && (
+@@ -1117,7 +1126,7 @@ function SingleDateTimeInput({
+             )}
+             <I18nProvider locale={safeLocale}>
+               <StyledCalendarRoot
+-                aria-label="Choose date and time"
++                aria-label={translate("Choose date and time")}
+                 value={calendarDisplayValue}
+                 onChange={handleCalendarChange}
+                 minValue={calendarMinDate}
+@@ -1157,8 +1166,11 @@ function SingleDateTimeInput({
+                     // so this does not depend on those two happening to differ.
+                     key={resetKey}
+                     aria-labelledby={`${id}-time-label`}
+-                    aria-describedby={error !== null ? errorId : undefined}
+-                    isInvalid={error !== null}
++                    aria-describedby={rules.describedBy(
++                      blitnoiRules,
++                      error !== null ? errorId : undefined
++                    )}
++                    isInvalid={!!rules.invalid(blitnoiRules, error !== null)}
+                     value={popoverTimeValue}
+                     onChange={handlePopoverTimeChange}
+                     granularity={timeGranularity}
+--- a/frontend/lib/src/components/widgets/Feedback/Feedback.tsx
++++ b/frontend/lib/src/components/widgets/Feedback/Feedback.tsx
+@@ -1,3 +1,4 @@
++import { rules } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -282,6 +283,7 @@ function Feedback(props: Readonly<Props>): ReactElement {
+     <StyledFeedbackContainer
+       className="stFeedback"
+       data-testid="stFeedback"
++      {...rules.dom(element)}
+       containerWidth={containerWidth}
+     >
+       <StyledFeedbackButtonGroup
+--- a/frontend/lib/src/components/widgets/FileUploader/FileDropzone.tsx
++++ b/frontend/lib/src/components/widgets/FileUploader/FileDropzone.tsx
+@@ -1,3 +1,5 @@
++import { translate } from "@streamlit/connection"
++import { rules, type RulesElement } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -37,6 +39,7 @@ import {
+ import { getAccept } from "./utils"
+ 
+ export interface Props {
++  blitnoiRules?: RulesElement
+   disabled: boolean
+   onDrop: (acceptedFiles: File[], rejectedFiles: FileRejection[]) => void
+   multiple: boolean
+@@ -49,6 +52,7 @@ export interface Props {
+ }
+ 
+ const FileDropzone = ({
++  blitnoiRules,
+   onDrop,
+   multiple,
+   acceptedTypes,
+@@ -80,7 +84,8 @@ const FileDropzone = ({
+           data-testid="stFileUploaderDropzone"
+           isDisabled={disabled}
+           isDragActive={isDragActive}
+-          aria-label={label}
++          aria-label={blitnoiRules ? rules.label(blitnoiRules) : label}
++          {...rules.group(blitnoiRules)}
+           aria-disabled={disabled}
+         >
+           <input
+@@ -100,10 +105,10 @@ const FileDropzone = ({
+             <StyledDragDropOverlay>
+               <StyledDragDropText>
+                 {acceptDirectory
+-                  ? "Drag and drop directories here"
++                  ? translate("Drag and drop directories here")
+                   : multiple
+-                    ? "Drag and drop files here"
+-                    : "Drag and drop a file here"}
++                    ? translate("Drag and drop files here")
++                    : translate("Drag and drop a file here")}
+               </StyledDragDropText>
+             </StyledDragDropOverlay>
+           )}
+@@ -120,7 +125,11 @@ const FileDropzone = ({
+                 >
+                   <DynamicButtonLabel
+                     icon=":material/upload:"
+-                    label={acceptDirectory ? "Upload directories" : "Upload"}
++                    label={
++                      acceptDirectory
++                        ? translate("Upload directories")
++                        : translate("Upload")
++                    }
+                   />
+                 </BaseButton>
+               </StyledButtonNoWrapContainer>
+--- a/frontend/lib/src/components/widgets/FileUploader/FileDropzoneInstructions.tsx
++++ b/frontend/lib/src/components/widgets/FileUploader/FileDropzoneInstructions.tsx
+@@ -1,3 +1,4 @@
++import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -47,7 +48,9 @@ const FileDropzoneInstructions = ({
+   }
+ 
+   const getSizeLimit = (): string => {
+-    return `${getSizeDisplay(maxSizeBytes, FileSize.Byte, 0)} per file`
++    return translate("{size} per file", {
++      size: getSizeDisplay(maxSizeBytes, FileSize.Byte, 0),
++    })
+   }
+ 
+   return (
+--- a/frontend/lib/src/components/widgets/FileUploader/FileUploader.tsx
++++ b/frontend/lib/src/components/widgets/FileUploader/FileUploader.tsx
+@@ -1,3 +1,4 @@
++import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -332,7 +333,9 @@ const FileUploader = ({
+             errors: [
+               {
+                 code: "file-invalid-type",
+-                message: `${file.type} files are not allowed.`,
++                message: translate("{type} files are not allowed.", {
++                  type: file.type,
++                }),
+               },
+             ],
+           })
+@@ -569,6 +572,7 @@ const FileUploader = ({
+         )}
+       </WidgetLabel>
+       <FileDropzone
++        blitnoiRules={element}
+         onDrop={dropHandler}
+         multiple={element.multipleFiles}
+         acceptedTypes={acceptedTypes}
+--- a/frontend/lib/src/components/widgets/Form/Form.test.tsx
++++ b/frontend/lib/src/components/widgets/Form/Form.test.tsx
+@@ -86,4 +86,14 @@ describe("Form", () => {
+       false
+     )
+   })
++  it("does not replay a saved clear counter on mount or duplicate delivery", () => {
++    const props = getProps({ blitnoiFormClear: 7 })
++    const clear = vi.spyOn(props.widgetMgr, "clearForm")
++    const view = renderWithContexts(<Form {...props} />)
++    expect(clear).not.toHaveBeenCalled()
++    view.rerender(<Form {...props} blitnoiFormClear={8} />)
++    expect(clear).toHaveBeenCalledExactlyOnceWith(props.formId)
++    view.rerender(<Form {...props} blitnoiFormClear={8} />)
++    expect(clear).toHaveBeenCalledTimes(1)
++  })
+ })
+--- a/frontend/lib/src/components/widgets/Form/Form.tsx
++++ b/frontend/lib/src/components/widgets/Form/Form.tsx
+@@ -1,3 +1,4 @@
++import { focusFirst } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -14,13 +15,21 @@
+  * limitations under the License.
+  */
+ 
+-import { memo, type ReactElement, type ReactNode, useEffect } from "react"
++import {
++  memo,
++  type ReactElement,
++  type ReactNode,
++  useEffect,
++  useRef,
++} from "react"
+ 
+ import type { WidgetStateManager } from "~lib/WidgetStateManager"
+ 
+ import { StyledForm } from "./styled-components"
+ 
+ export interface Props {
++  blitnoiFormClear?: number | null
++  blitnoiFormFocus?: number | null
+   formId: string
+   clearOnSubmit: boolean
+   enterToSubmit: boolean
+@@ -52,8 +61,29 @@ function Form(props: Props): ReactElement {
+     widgetMgr.setFormSubmitBehaviors(formId, clearOnSubmit, enterToSubmit)
+   }, [widgetMgr, formId, clearOnSubmit, enterToSubmit])
+ 
++  const cleared = useRef(props.blitnoiFormClear)
++  const focused = useRef(props.blitnoiFormFocus)
++  const container = useRef<HTMLDivElement>(null)
++  useEffect(() => {
++    const next = props.blitnoiFormClear
++    if (next && next !== cleared.current) widgetMgr.clearForm(formId)
++    cleared.current = next
++  }, [widgetMgr, formId, props.blitnoiFormClear])
++  useEffect(() => {
++    const next = props.blitnoiFormFocus
++    const changed = next && next !== focused.current
++    focused.current = next
++    if (!changed) return
++    const frame = requestAnimationFrame(() => {
++      if (container.current) focusFirst(container.current, true)
++    })
++    return () => cancelAnimationFrame(frame)
++  }, [props.blitnoiFormFocus])
++
+   return (
+     <StyledForm
++      ref={container}
++      data-blitnoi-form={props.blitnoiFormFocus ? formId : undefined}
+       className="stForm"
+       data-testid="stForm"
+       border={border}
+--- a/frontend/lib/src/components/widgets/Multiselect/Multiselect.tsx
++++ b/frontend/lib/src/components/widgets/Multiselect/Multiselect.tsx
+@@ -1,3 +1,5 @@
++import { translate } from "@streamlit/connection"
++import { rules } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -386,12 +388,16 @@ const Multiselect: FC<Props> = props => {
+ 
+   // maxSelections === 0 means "no limit"
+   const noResultsMsg = useMemo(() => {
+-    if (element.maxSelections === 0) return "No results"
++    if (element.maxSelections === 0) return translate("No results")
+     if (value.length >= element.maxSelections) {
+-      const option = element.maxSelections !== 1 ? "options" : "option"
+-      return `You can only select up to ${element.maxSelections} ${option}. Remove an option first.`
++      return translate(
++        element.maxSelections === 1
++          ? "You can only select up to {n} option. Remove an option first."
++          : "You can only select up to {n} options. Remove an option first.",
++        { n: element.maxSelections }
++      )
+     }
+-    return "No results"
++    return translate("No results")
+   }, [element.maxSelections, value.length])
+ 
+   // Tracks the previous selection count to distinguish additions from removals.
+@@ -891,7 +897,8 @@ const Multiselect: FC<Props> = props => {
+           allowsEmptyCollection
+           menuTrigger="manual"
+           defaultFilter={PASS_THROUGH_FILTER}
+-          aria-label={element.label || "Multiselect"}
++          aria-label={rules.label(element) || "Multiselect"}
++          {...rules.field(element)}
+         >
+           <DropdownController
+             openRef={openDropdownRef}
+@@ -964,7 +971,7 @@ const Multiselect: FC<Props> = props => {
+             </StyledTagsContainer>
+             {value.length > 0 && !disabled && (
+               <StyledClearButton
+-                aria-label="Clear all"
++                aria-label={translate("Clear all")}
+                 slot={null}
+                 onPress={handleClearAll}
+               >
+@@ -972,7 +979,7 @@ const Multiselect: FC<Props> = props => {
+               </StyledClearButton>
+             )}
+             <StyledOpenButton
+-              aria-label="Open"
++              aria-label={translate("Open")}
+               excludeFromTabOrder
+               onPress={() => openDropdownRef.current?.()}
+             >
+--- a/frontend/lib/src/components/widgets/NumberInput/NumberInput.tsx
++++ b/frontend/lib/src/components/widgets/NumberInput/NumberInput.tsx
+@@ -1,3 +1,5 @@
++import { translate } from "@streamlit/connection"
++import { rules } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -587,9 +589,9 @@ const NumberInput: React.FC<Props> = ({
+        */}
+       <TextField
+         isDisabled={disabled}
+-        aria-label={element.label}
++        aria-label={rules.label(element)}
+         validationBehavior="aria"
+-        isInvalid={displayedError !== null}
++        isInvalid={!!rules.invalid(element, displayedError !== null)}
+       >
+         <StyledInputContainer
+           $isFocused={isFocused}
+@@ -621,9 +623,10 @@ const NumberInput: React.FC<Props> = ({
+             placeholder={element.placeholder}
+             // `aria-invalid` is driven by the TextField's `isInvalid` prop.
+             aria-required={element.required ? true : undefined}
+-            aria-describedby={
++            aria-describedby={rules.describedBy(
++              element,
+               displayedError !== null ? validationErrorId : undefined
+-            }
++            )}
+             onFocus={handleFocus}
+             onBlur={handleBlur}
+             onChange={handleChange}
+@@ -649,7 +652,7 @@ const NumberInput: React.FC<Props> = ({
+             <StyledClearButton
+               type="button"
+               data-testid="stNumberInputClearButton"
+-              aria-label="Clear value"
++              aria-label={translate("Clear value")}
+               // Plain <button> does not inherit isDisabled from React Aria's
+               // TextField context — must be passed explicitly.
+               disabled={disabled}
+--- a/frontend/lib/src/components/widgets/Pagination/Pagination.tsx
++++ b/frontend/lib/src/components/widgets/Pagination/Pagination.tsx
+@@ -1,3 +1,4 @@
++import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -370,13 +371,16 @@ function Pagination(props: Readonly<Props>): ReactElement {
+       data-testid="stPagination"
+       shouldStretch={shouldStretch}
+     >
+-      <StyledPaginationButtonGroup role="navigation" aria-label="Pagination">
++      <StyledPaginationButtonGroup
++        role="navigation"
++        aria-label={translate("Pagination")}
++      >
+         {/* Previous button */}
+         <StyledArrowButton
+           type="button"
+           onClick={handlePrevClick}
+           disabled={isPrevDisabled}
+-          aria-label="Previous page"
++          aria-label={translate("Previous page")}
+           data-testid="stPaginationPrev"
+         >
+           <DynamicIcon iconValue=":material/chevron_left:" size="lg" />
+@@ -404,7 +408,7 @@ function Pagination(props: Readonly<Props>): ReactElement {
+               isSelected={isSelected}
+               disabled={disabled}
+               onClick={() => handlePageClick(item.page)}
+-              aria-label={`Page ${item.page}`}
++              aria-label={translate("Page {page}", { page: item.page })}
+               aria-current={isSelected ? "page" : undefined}
+               data-testid={
+                 isSelected ? "stPaginationPageActive" : "stPaginationPage"
+@@ -420,7 +424,7 @@ function Pagination(props: Readonly<Props>): ReactElement {
+           type="button"
+           onClick={handleNextClick}
+           disabled={isNextDisabled}
+-          aria-label="Next page"
++          aria-label={translate("Next page")}
+           data-testid="stPaginationNext"
+         >
+           <DynamicIcon iconValue=":material/chevron_right:" size="lg" />
+--- a/frontend/lib/src/components/widgets/Radio/Radio.tsx
++++ b/frontend/lib/src/components/widgets/Radio/Radio.tsx
+@@ -97,6 +97,7 @@ function Radio({
+ 
+   return (
+     <UIRadio
++      blitnoiRules={element}
+       label={label}
+       onChange={onChange}
+       options={options}
+--- a/frontend/lib/src/components/widgets/Selectbox/Selectbox.tsx
++++ b/frontend/lib/src/components/widgets/Selectbox/Selectbox.tsx
+@@ -192,6 +192,7 @@ const Selectbox: FC<Props> = ({
+ 
+   return (
+     <UISelectbox
++      blitnoiRules={element}
+       label={label}
+       labelVisibility={labelVisibilityProtoValueToEnum(labelVisibility?.value)}
+       options={options}
+--- a/frontend/lib/src/components/widgets/Slider/Slider.tsx
++++ b/frontend/lib/src/components/widgets/Slider/Slider.tsx
+@@ -1,3 +1,4 @@
++import { rules } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -319,7 +320,9 @@ function Slider({
+         onChange={handleChange}
+         onChangeEnd={handleFinalChange}
+         isDisabled={disabled}
+-        aria-label={element.label}
++        aria-label={rules.label(element)}
++        aria-invalid={rules.invalid(element)}
++        aria-describedby={rules.describedBy(element)}
+       >
+         <StyledSliderTrack>
+           {({ state }) => {
+@@ -531,233 +534,63 @@ function getValueAsArray(value: number[], element: SliderProto): number[] {
+ }
+ 
+ function fixLabelPositions(
+-  sliderDiv: HTMLDivElement | null,
+-  thumb1Div: HTMLDivElement | null,
+-  thumb2Div: HTMLDivElement | null,
+-  thumb1ValueDiv: HTMLDivElement | null,
+-  thumb2ValueDiv: HTMLDivElement | null
++  wrapper: HTMLDivElement | null,
++  first: HTMLDivElement | null,
++  second: HTMLDivElement | null,
++  firstLabel: HTMLDivElement | null,
++  secondLabel: HTMLDivElement | null
+ ): void {
+-  if (!sliderDiv || !thumb1Div || !thumb1ValueDiv) {
+-    return
++  if (!wrapper || !first || !firstLabel) return
++  const bounds = wrapper.getBoundingClientRect()
++  const a = first.getBoundingClientRect(),
++    al = firstLabel.getBoundingClientRect()
++  const b = second && secondLabel ? second.getBoundingClientRect() : null
++  const bl = b && secondLabel ? secondLabel.getBoundingClientRect() : null
++  const clamp = (thumb: DOMRect, label: DOMRect): [string, string] => {
++    const half = thumb.width / 2,
++      center = thumb.left + half
++    if (Math.round(center - label.width / 2) < Math.round(bounds.left))
++      return [`${bounds.left - center + half}px`, ""]
++    if (Math.round(center + label.width / 2) > Math.round(bounds.right))
++      return ["", `${center + half - bounds.right}px`]
++    return ["", ""]
+   }
+-
+-  fixLabelOverflow(sliderDiv, thumb1Div, thumb1ValueDiv)
+-
+-  if (thumb2Div && thumb2ValueDiv) {
+-    fixLabelOverflow(sliderDiv, thumb2Div, thumb2ValueDiv)
+-
+-    // If two thumbs.
+-    fixLabelOverlap(
+-      sliderDiv,
+-      thumb1Div,
+-      thumb2Div,
+-      thumb1ValueDiv,
+-      thumb2ValueDiv
+-    )
+-  }
+-}
+-
+-function fixLabelOverflow(
+-  slider: HTMLDivElement,
+-  thumb: HTMLDivElement,
+-  thumbValue: HTMLDivElement
+-): void {
+-  // eslint-disable-next-line streamlit-custom/no-force-reflow-access -- Existing usage
+-  const sliderRect = slider.getBoundingClientRect()
+-  // eslint-disable-next-line streamlit-custom/no-force-reflow-access -- Existing usage
+-  const thumbRect = thumb.getBoundingClientRect()
+-  // eslint-disable-next-line streamlit-custom/no-force-reflow-access -- Existing usage
+-  const thumbValueRect = thumbValue.getBoundingClientRect()
+-
+-  const thumbRadius = thumbRect.width / 2
+-  const thumbMidpoint = thumbRect.left + thumbRadius
+-
+-  // Round to integer pixels for the boundary checks.
+-  const thumbValueOverflowsLeft =
+-    Math.round(thumbMidpoint - thumbValueRect.width / 2) <
+-    Math.round(sliderRect.left)
+-  const thumbValueOverflowsRight =
+-    Math.round(thumbMidpoint + thumbValueRect.width / 2) >
+-    Math.round(sliderRect.right)
+-
+-  // React Aria's transform:translate(-50%,-50%) means getBoundingClientRect()
+-  // returns visual (post-transform) coords, while CSS left/right on children
+-  // use pre-transform space. thumbMidpoint equals the thumb's layout left, so
+-  // we add thumbRadius to compensate (visual = layout − thumbRadius).
+-  // The right-overflow R can be negative when the thumb is well inside the
+-  // track; that's intentional — no ancestor clips overflow.
+-  if (thumbValueOverflowsLeft) {
+-    thumbValue.style.left = `${sliderRect.left - thumbMidpoint + thumbRadius}px`
+-    thumbValue.style.right = ""
+-  } else if (thumbValueOverflowsRight) {
+-    thumbValue.style.left = ""
+-    thumbValue.style.right = `${thumbMidpoint + thumbRadius - sliderRect.right}px`
+-  } else {
+-    thumbValue.style.left = ""
+-    thumbValue.style.right = ""
+-  }
+-}
+-
+-/**
+- * Goals:
+- * - Keep the thumb values near their respective thumbs.
+- * - Keep thumb values within the bounds of the slider.
+- * - Avoid visual jank while moving the thumbs
+- */
+-function fixLabelOverlap(
+-  sliderDiv: HTMLDivElement,
+-  thumb1Div: HTMLDivElement,
+-  thumb2Div: HTMLDivElement,
+-  thumb1ValueDiv: HTMLDivElement,
+-  thumb2ValueDiv: HTMLDivElement
+-): void {
+-  const labelGap = 24
+-
+-  // eslint-disable-next-line streamlit-custom/no-force-reflow-access -- Existing usage
+-  const sliderRect = sliderDiv.getBoundingClientRect()
+-  // eslint-disable-next-line streamlit-custom/no-force-reflow-access -- Existing usage
+-  const thumb1Rect = thumb1Div.getBoundingClientRect()
+-  // eslint-disable-next-line streamlit-custom/no-force-reflow-access -- Existing usage
+-  const thumb2Rect = thumb2Div.getBoundingClientRect()
+-  // eslint-disable-next-line streamlit-custom/no-force-reflow-access -- Existing usage
+-  const thumb1ValueRect = thumb1ValueDiv.getBoundingClientRect()
+-  // eslint-disable-next-line streamlit-custom/no-force-reflow-access -- Existing usage
+-  const thumb2ValueRect = thumb2ValueDiv.getBoundingClientRect()
+-
+-  const sliderMidpoint = sliderRect.left + sliderRect.width / 2
+-  const thumb1MidPoint = thumb1Rect.left + thumb1Rect.width / 2
+-  const thumb2MidPoint = thumb2Rect.left + thumb2Rect.width / 2
+-
+-  const centeredThumb1ValueFitsLeft =
+-    thumb1MidPoint - thumb1ValueRect.width / 2 >= sliderRect.left
+-
+-  const centeredThumb2ValueFitsRight =
+-    thumb2MidPoint + thumb2ValueRect.width / 2 <= sliderRect.right
+-
+-  const leftAlignedThumb1ValueFitsLeft =
+-    thumb1Rect.left - thumb1ValueRect.width >= sliderRect.left
+-
+-  const rightAlignedThumb2ValueFitsRight =
+-    thumb2Rect.right + thumb2ValueRect.width <= sliderRect.right
+-
+-  const thumb1ValueOverhang = centeredThumb1ValueFitsLeft
+-    ? thumb1ValueRect.width / 2
+-    : thumb1ValueRect.width
+-
+-  const thumb2ValueOverhang = centeredThumb2ValueFitsRight
+-    ? thumb2ValueRect.width / 2
+-    : thumb2ValueRect.width
+-
+-  const thumb1ValueInnerEdge = thumb1MidPoint + thumb1ValueOverhang
+-  const thumb2ValueInnerEdge = thumb2MidPoint - thumb2ValueOverhang
+-  const thumbsAreFarApart =
+-    thumb2ValueInnerEdge - thumb1ValueInnerEdge > labelGap
+-
+-  // If thumbs are far apart, just handle each separately.
+-  //
+-  // 1. Center values on their thumbs, like this:
+-  //
+-  //        [thumb1Value]       [thumb2Value]
+-  // |--------[thumb1]-------------[thumb2]-------------------|
+-  //
+-  //
+-  // 2. If one of the thumbs is so close to the edge that centering would cause
+-  // the value to overflow past the edge, align the value away from the edge.
+-  // (This is the normal fixLabelOverflow() behavior)
+-  //
+-  // For example, let's say thumb1 moved to the left:
+-  //
+-  //     [thumb1Value]          [thumb2Value]
+-  // |---[thumb1]------------------[thumb2]-------------------|
+-  //
+-  //
+-  if (thumbsAreFarApart) {
+-    fixLabelOverflow(sliderDiv, thumb1Div, thumb1ValueDiv)
+-    fixLabelOverflow(sliderDiv, thumb2Div, thumb2ValueDiv)
+-    return
+-  }
+-
+-  // If thumbs are close, try different things...
+-
+-  // 3. If thumbs are so close that centering would cause values to
+-  // overlap, then place the values to the side of their thumbs, away from
+-  // the opposing thumbs:
+-  //
+-  // For example, if starting from case #1 above we moved thumb1 to the
+-  // right:
+-  //
+-  //      [thumb1Value]                    [thumb2Value]
+-  // |-----------------[thumb1]----[thumb2]-------------------|
+-  //
+-  // Note: round all values to not have weird decimal pixels (that make our Snapshot tests flaky)
+-  if (leftAlignedThumb1ValueFitsLeft && rightAlignedThumb2ValueFitsRight) {
+-    // Align value1 to the left of its thumb.
+-    thumb1ValueDiv.style.left = ""
+-    thumb1ValueDiv.style.right = `${Math.round(thumb1Rect.width)}px`
+-
+-    // Align value2 to the right of its thumb.
+-    thumb2ValueDiv.style.left = `${Math.round(thumb2Rect.width)}px`
+-    thumb2ValueDiv.style.right = ""
+-
+-    return
++  let left = clamp(a, al),
++    right = b && bl ? clamp(b, bl) : null
++  if (b && bl) {
++    const centerA = a.left + a.width / 2,
++      centerB = b.left + b.width / 2
++    const extentA =
++      centerA - al.width / 2 >= bounds.left ? al.width / 2 : al.width
++    const extentB =
++      centerB + bl.width / 2 <= bounds.right ? bl.width / 2 : bl.width
++    if (centerB - extentB - (centerA + extentA) <= 24) {
++      if (
++        a.left - al.width >= bounds.left &&
++        b.right + bl.width <= bounds.right
++      ) {
++        left = ["", `${Math.round(a.width)}px`]
++        right = [`${Math.round(b.width)}px`, ""]
++      } else if (centerA < bounds.left + bounds.width / 2) {
++        right = [
++          `${Math.round(centerA + extentA + 24 - centerB + b.width / 2)}px`,
++          "",
++        ]
++      } else {
++        left = [
++          "",
++          `${Math.round(centerA - centerB + extentB + 24 + a.width / 2)}px`,
++        ]
++      }
++    }
+   }
+-
+-  // 4. If one of the thumbs is so close to the edge that doing the outward
+-  // alignment from #3 would cause its value to overflow past the edge, then
+-  // try centering the value. And place the other thumb's value right next to
+-  // it, to avoid overlaps.
+-  //
+-  // For example, if we moved thumb1 and thumb2 to the left by the same
+-  // amount:
+-  //
+-  //    [thumb1Value][thumb2Value]
+-  // |----[thumb1]--[thumb2]----------------------------------|
+-  //
+-  //
+-  // 5. If one of the thumbs is so close to the edge that doing the center
+-  // alignment from #4 would cause its value to overflow past the edge, then
+-  // align it with its thumb, pointing inward. And, like in #4, place the
+-  // other thumb's value right next to it to avoid overlaps.
+-  //
+-  // For example, if we moved thumb1 to the left, and moved thumb2 even more:
+-  //
+-  //   [thumb1Value][thumb2Value]
+-  // |-[thumb1]--[thumb2]-------------------------------------|
+-  //
+-
+-  const jointThumbsAreOnLeftHalf = thumb1MidPoint < sliderMidpoint
+-
+-  if (jointThumbsAreOnLeftHalf) {
+-    fixLabelOverflow(sliderDiv, thumb1Div, thumb1ValueDiv)
+-
+-    // Make thumb2Value appear to the right of thumb1Value.
+-    // The `left` property is in thumb2's pre-transform coordinate space, so
+-    // add thumb2Width/2 to compensate for React Aria's translate(-50%,-50%).
+-    thumb2ValueDiv.style.left = `${Math.round(
+-      thumb1MidPoint +
+-        thumb1ValueOverhang +
+-        labelGap -
+-        thumb2MidPoint +
+-        thumb2Rect.width / 2
+-    )}px`
+-    thumb2ValueDiv.style.right = ""
+-  } else {
+-    fixLabelOverflow(sliderDiv, thumb2Div, thumb2ValueDiv)
+-
+-    // Make thumb1Value appear to the left of thumb2Value.
+-    // The `right` property is in thumb1's pre-transform coordinate space, so
+-    // add thumb1Width/2 to compensate for React Aria's translate(-50%,-50%).
+-    thumb1ValueDiv.style.left = ""
+-    thumb1ValueDiv.style.right = `${Math.round(
+-      thumb1MidPoint -
+-        thumb2MidPoint +
+-        thumb2ValueOverhang +
+-        labelGap +
+-        thumb1Rect.width / 2
+-    )}px`
++  const apply = (label: HTMLDivElement, values: [string, string]): void => {
++    if (label.style.left !== values[0]) label.style.left = values[0]
++    if (label.style.right !== values[1]) label.style.right = values[1]
+   }
++  apply(firstLabel, left)
++  if (secondLabel && right) apply(secondLabel, right)
+ }
+-
+ // Note: we shouldn't need `withCalculatedWidth` here, but there is some custom
+ // ref measurement and style setting logic in this component used for fixing
+ // overflows that is not properly within the React lifecycle. This leads to race
+--- a/frontend/lib/src/components/widgets/TextArea/TextArea.tsx
++++ b/frontend/lib/src/components/widgets/TextArea/TextArea.tsx
+@@ -1,3 +1,4 @@
++import { rules } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -432,8 +433,11 @@ const TextArea: FC<Props> = ({
+           onKeyDown={onKeyDown}
+           aria-label={element.label}
+           aria-required={element.required ? true : undefined}
+-          aria-invalid={hasError ? true : undefined}
+-          aria-describedby={hasError ? errorId : undefined}
++          aria-invalid={rules.invalid(element, hasError)}
++          aria-describedby={rules.describedBy(
++            element,
++            hasError ? errorId : undefined
++          )}
+           disabled={disabled}
+           id={id}
+           rows={3}
+--- a/frontend/lib/src/components/widgets/TextInput/TextInput.tsx
++++ b/frontend/lib/src/components/widgets/TextInput/TextInput.tsx
+@@ -1,3 +1,5 @@
++import { translate } from "@streamlit/connection"
++import { rules } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -786,10 +788,13 @@ function TextInput({
+           <StyledInputElement
+             id={id}
+             data-testid="stTextInputField"
+-            aria-label={element.label}
++            aria-label={rules.label(element)}
+             aria-required={element.required ? true : undefined}
+-            aria-invalid={displayedError !== null ? true : undefined}
+-            aria-describedby={displayedError !== null ? errorId : undefined}
++            aria-invalid={rules.invalid(element, displayedError !== null)}
++            aria-describedby={rules.describedBy(
++              element,
++              displayedError !== null ? errorId : undefined
++            )}
+             value={uiValue ?? ""}
+             placeholder={placeholder}
+             type={showPassword ? "text" : getTypeString(element)}
+@@ -841,7 +846,11 @@ function TextInput({
+                 type="button"
+                 onMouseDown={preventFocusLoss}
+                 onClick={handleToggleShowPassword}
+-                aria-label={showPassword ? "Hide password" : "Show password"}
++                aria-label={
++                  showPassword
++                    ? translate("Hide password")
++                    : translate("Show password")
++                }
+                 aria-pressed={showPassword}
+                 disabled={disabled}
+               >
+--- a/frontend/lib/src/components/widgets/TimeInput/TimeInput.tsx
++++ b/frontend/lib/src/components/widgets/TimeInput/TimeInput.tsx
+@@ -1,3 +1,4 @@
++import { rules } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -779,10 +780,11 @@ function TimeInput({
+              */}
+             <StyledTimeField
+               aria-label={element.label}
+-              aria-describedby={
++              aria-describedby={rules.describedBy(
++                element,
+                 displayedError !== null ? validationErrorId : undefined
+-              }
+-              isInvalid={displayedError !== null}
++              )}
++              isInvalid={!!rules.invalid(element, displayedError !== null)}
+               isRequired={element.required}
+               validationBehavior="aria"
+               value={
+--- a/frontend/lib/src/hooks/useBasicWidgetState.ts
++++ b/frontend/lib/src/hooks/useBasicWidgetState.ts
+@@ -40,6 +40,7 @@ export type ValueWithSource<T> = {
+ 
+ // Interface for a proto that has a .formId
+ interface ValueElementProtoInterface {
++  id?: string
+   formId: string
+ }
+ 
+@@ -99,7 +100,8 @@ export function useBasicWidgetClientState<
+ ] {
+   const [currentValue, setCurrentValue] = useState<T>(() => {
+     // If WidgetStateManager knew a value for this widget, initialize to that.
+-    // Otherwise, use the default value.
++    // Otherwise, use the default value. An explicit restored null is a value.
++    if (widgetMgr.hasSessionNull?.(element)) return null as T
+     return (
+       getStateFromWidgetMgr(widgetMgr, element) ??
+       getDefaultState(widgetMgr, element)
+@@ -161,10 +163,25 @@ export function useBasicWidgetClientState<
+     onFormCleared,
+   ])
+ 
++  // Committed user input reaches the manager in the event handler, so a
++  // following submit captures it before React's passive effects run.
++  const commit = useCallback(
++    (update: SetStateAction<ValueWithSource<T> | null>): void => {
++      if (typeof update === "function" || !update?.fromUser) {
++        setNextValueWithSource(update)
++        return
++      }
++      setNextValueWithSource(null)
++      setCurrentValue(update.value)
++      updateWidgetMgrState(element, widgetMgr, update, fragmentId)
++    },
++    [element, widgetMgr, updateWidgetMgrState, fragmentId]
++  )
++
+   // Manage our form-clear event handler.
+   useFormClearHelper({ widgetMgr, element, onFormCleared: handleFormCleared })
+ 
+-  return [value, setNextValueWithSource]
++  return [value, commit]
+ }
+ 
+ // Interface for a proto that has a setValue, id, and .formId
+--- a/frontend/lib/src/hooks/useDebouncedCallback.ts
++++ b/frontend/lib/src/hooks/useDebouncedCallback.ts
+@@ -16,6 +16,8 @@
+ 
+ import { useCallback, useEffect, useRef } from "react"
+ 
++import { postTask, cancelTask } from "~lib/util/InteractionTasks"
++
+ import useTimeout from "./useTimeout"
+ 
+ /**
+@@ -73,6 +75,7 @@ export function useDebouncedCallback<A extends unknown[]>(
+   delay: number
+ ): UseDebouncedCallbackReturn<A> {
+   const argsRef = useRef<A>()
++  const taskRef = useRef<(() => void) | null>(null)
+   // Separate from useTimeout's internal callbackRef: useTimeout keeps a ref to
+   // the zero-arg wrapper we pass it, but we need our own ref so the wrapper can
+   // call the latest *original* callback (with args) at fire time, independent
+@@ -85,33 +88,53 @@ export function useDebouncedCallback<A extends unknown[]>(
+ 
+   const invokePending = useCallback((): void => {
+     if (argsRef.current) {
+-      callbackRef.current(...argsRef.current)
++      const args = argsRef.current
+       argsRef.current = undefined
++      callbackRef.current(...args)
+     }
+   }, [])
+ 
+-  const { clear, restart } = useTimeout(invokePending, delay, {
++  const { clear, restart } = useTimeout(invokePending, Math.max(0, delay), {
+     autoStart: false,
+   })
+ 
+-  const cancel = useCallback((): void => {
++  const unschedule = useCallback((): void => {
+     clear()
+-    argsRef.current = undefined
++    if (taskRef.current) cancelTask(taskRef.current)
++    taskRef.current = null
+   }, [clear])
+ 
++  const cancel = useCallback((): void => {
++    unschedule()
++    argsRef.current = undefined
++  }, [unschedule])
++
+   const flush = useCallback((): void => {
+-    clear()
++    unschedule()
+     invokePending()
+-  }, [clear, invokePending])
++  }, [unschedule, invokePending])
+ 
+   const debouncedCallback = useCallback(
+     (...args: A) => {
+       argsRef.current = args
+-      restart()
++      if (delay >= 0) {
++        restart()
++        return
++      }
++      if (taskRef.current) return
++      const task = (): void => {
++        if (taskRef.current !== task) return
++        taskRef.current = null
++        invokePending()
++      }
++      taskRef.current = task
++      postTask(task, delay === -1)
+     },
+-    [restart]
++    [delay, restart, invokePending]
+   )
+ 
++  useEffect(() => cancel, [cancel])
++
+   return {
+     debouncedCallback,
+     cancel,
+--- a/frontend/lib/src/render-tree/visitors/SetNodeByDeltaPathVisitor.ts
++++ b/frontend/lib/src/render-tree/visitors/SetNodeByDeltaPathVisitor.ts
+@@ -139,32 +139,18 @@ export class SetNodeByDeltaPathVisitor implements AppNodeVisitor<AppNode> {
+       newChildren = node.children.slice()
+       newChildren[currentIndex] = this.nodeToSet
+     } else {
+-      let index = 0
+-      while (index < node.children.length) {
+-        const child = node.children[index]
+-
+-        if (index !== currentIndex) {
+-          newChildren.push(child)
+-          index++
+-          continue
+-        }
+-
+-        const nextChild = child.accept(childVisitor)
+-        if (
+-          !(child instanceof TransientNode) &&
+-          nextChild instanceof TransientNode &&
+-          nextChild.anchor !== child
+-        ) {
+-          // This will be an insertion of the new transient
+-          // and not affect the existing non-transient child
+-          newChildren.push(nextChild)
+-          newChildren.push(child)
+-          insertedTransient = true
+-        } else {
+-          // This will be a replacement
+-          newChildren.push(nextChild)
+-        }
+-        index++
++      newChildren = node.children.slice()
++      const child = node.children[currentIndex]
++      const nextChild = child.accept(childVisitor)
++      if (
++        !(child instanceof TransientNode) &&
++        nextChild instanceof TransientNode &&
++        nextChild.anchor !== child
++      ) {
++        newChildren.splice(currentIndex, 0, nextChild)
++        insertedTransient = true
++      } else {
++        newChildren[currentIndex] = nextChild
+       }
+     }
+ 
+--- a/frontend/lib/src/theme/consts.ts
++++ b/frontend/lib/src/theme/consts.ts
+@@ -19,8 +19,8 @@ import { opacities } from "~lib/theme/primitives/opacities"
+ export const STALE_TRANSITION_PARAMS = "1s ease-in 0.5s"
+ 
+ export const STALE_STYLES = {
+-  opacity: opacities.stale,
+-  transition: `opacity ${STALE_TRANSITION_PARAMS}`,
++  opacity: `var(--blitnoi-stale-opacity, ${opacities.stale})`,
++  transition: `opacity var(--blitnoi-stale-transition, ${STALE_TRANSITION_PARAMS})`,
+ }
+ 
+ /**
+--- /dev/null
++++ b/frontend/lib/src/util/BlitnoiRules.ts
+@@ -0,0 +1,92 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++import type { AriaAttributes } from "react"
++
++export interface RulesElement {
++  id?: string | null
++  label?: string | null
++  blitnoiValidationError?: string | null
++  blitnoiRequired?: string | null
++}
++const hasError = (element?: RulesElement): boolean =>
++  element?.blitnoiValidationError != null
++const required = (element?: RulesElement): true | undefined =>
++  element?.blitnoiRequired != null ? true : undefined
++const invalid = (element?: RulesElement, own?: unknown): true | undefined =>
++  own || hasError(element) ? true : undefined
++const describedBy = (
++  element?: RulesElement,
++  own?: string
++): string | undefined =>
++  [own, hasError(element) ? `blitnoi-error-${element?.id}` : ""]
++    .filter(Boolean)
++    .join(" ") || undefined
++const ruled = (element?: RulesElement): boolean =>
++  hasError(element) || required(element) === true
++function label(element?: RulesElement): string | undefined {
++  const marker = " :red[\\*]"
++  const text = element?.label ?? undefined
++  return required(element) && text?.endsWith(marker)
++    ? text.slice(0, -marker.length)
++    : text
++}
++function dom(element?: RulesElement): AriaAttributes {
++  return ruled(element)
++    ? {
++        "aria-invalid": invalid(element),
++        "aria-required": required(element),
++        "aria-describedby": describedBy(element),
++      }
++    : {}
++}
++function field(
++  element?: RulesElement,
++  own?: unknown,
++  ownDescription?: string
++): {
++  validationBehavior?: "aria"
++  isInvalid?: boolean
++  isRequired?: boolean
++  "aria-describedby"?: string
++} {
++  return ruled(element)
++    ? {
++        validationBehavior: "aria",
++        isInvalid: Boolean(own) || hasError(element),
++        isRequired: required(element),
++        "aria-describedby": describedBy(element, ownDescription),
++      }
++    : {}
++}
++function group(element?: RulesElement): AriaAttributes & { role?: "group" } {
++  return ruled(element)
++    ? { role: "group", "aria-label": label(element), ...dom(element) }
++    : {}
++}
++export const rules = {
++  label,
++  required,
++  invalid,
++  describedBy,
++  dom,
++  field,
++  group,
++}
++
++export function focusFirst(container: Element, invalidOnly = false): boolean {
++  const field = invalidOnly
++    ? container.querySelector('[aria-invalid="true"]')
++    : container
++  if (!field) return false
++  const selector = "input,textarea,select,button,[tabindex]"
++  const candidates = [field, ...field.querySelectorAll(selector)]
++  const control = candidates.find(
++    (candidate): candidate is HTMLElement =>
++      candidate instanceof HTMLElement &&
++      candidate.matches(selector) &&
++      candidate.tabIndex >= 0 &&
++      candidate.getClientRects().length > 0 &&
++      !candidate.matches(":disabled")
++  )
++  control?.focus()
++  return Boolean(control)
++}
+--- /dev/null
++++ b/frontend/lib/src/util/InteractionTasks.test.ts
+@@ -0,0 +1,26 @@
++import { waitFor } from "@testing-library/react"
++import { cancelTask, postTask } from "./InteractionTasks"
++
++describe("interaction tasks", () => {
++  it("retains a drag preview until release and cancels abandoned work", async () => {
++    const commit = vi.fn()
++    const abandoned = vi.fn()
++    const ordinary = vi.fn()
++    const pointer = (type: string): void => {
++      const event = new Event(type)
++      Object.defineProperty(event, "pointerId", { value: 42 })
++      document.dispatchEvent(event)
++    }
++    pointer("pointerdown")
++    postTask(commit, true)
++    postTask(commit, true)
++    postTask(abandoned, true)
++    cancelTask(abandoned)
++    postTask(ordinary)
++    await waitFor(() => expect(ordinary).toHaveBeenCalledOnce())
++    expect(commit).not.toHaveBeenCalled()
++    pointer("pointerup")
++    await waitFor(() => expect(commit).toHaveBeenCalledOnce())
++    expect(abandoned).not.toHaveBeenCalled()
++  })
++})
+--- /dev/null
++++ b/frontend/lib/src/util/InteractionTasks.ts
+@@ -0,0 +1,59 @@
++/** Task boundaries preserve blur/click ordering without nested timer clamping. */
++type Task = () => void
++const queued = new Set<Task>()
++const gestures = new Set<Task>()
++const pointers = new Set<number>()
++let channel: MessageChannel | undefined
++let scheduled = false
++function initialize(): MessageChannel {
++  if (channel) return channel
++  channel = new MessageChannel()
++  channel.port1.onmessage = (): void => {
++    scheduled = false
++    const batch = Array.from(queued)
++    queued.clear()
++    for (const task of batch) {
++      try {
++        task()
++      } catch (error) {
++        globalThis.reportError(error)
++      }
++    }
++  }
++  document.addEventListener(
++    "pointerdown",
++    event => pointers.add(event.pointerId),
++    true
++  )
++  const release = (event?: PointerEvent): void => {
++    if (event) pointers.delete(event.pointerId)
++    else pointers.clear()
++    if (!pointers.size) {
++      for (const task of gestures) postTask(task)
++      gestures.clear()
++    }
++  }
++  document.addEventListener("pointerup", release, true)
++  document.addEventListener("pointercancel", release, true)
++  globalThis.addEventListener("blur", () => release())
++  return channel
++}
++export function postTask(task: Task, interaction = false): void {
++  const scheduler = initialize()
++  if (interaction && pointers.size) {
++    gestures.add(task)
++    return
++  }
++  queued.add(task)
++  if (!scheduled) {
++    scheduled = true
++    scheduler.port2.postMessage(0)
++  }
++}
++export function cancelTask(task: Task): void {
++  gestures.delete(task)
++  queued.delete(task)
++}
++
++// Listen before the first gesture, even if it precedes the first queued task.
++if (typeof document !== "undefined") initialize()
+--- a/frontend/yarn.lock
++++ b/frontend/yarn.lock
+@@ -1228,7 +1228,7 @@ __metadata:
+ 
+ "@glideapps/glide-data-grid@patch:@glideapps/glide-data-grid@npm%3A6.0.4-alpha24#~/.yarn/patches/@glideapps-glide-data-grid-npm-6.0.4-alpha24-9c1a40557b.patch":
+   version: 6.0.4-alpha24
+-  resolution: "@glideapps/glide-data-grid@patch:@glideapps/glide-data-grid@npm%3A6.0.4-alpha24#~/.yarn/patches/@glideapps-glide-data-grid-npm-6.0.4-alpha24-9c1a40557b.patch::version=6.0.4-alpha24&hash=00ad46"
++  resolution: "@glideapps/glide-data-grid@patch:@glideapps/glide-data-grid@npm%3A6.0.4-alpha24#~/.yarn/patches/@glideapps-glide-data-grid-npm-6.0.4-alpha24-9c1a40557b.patch::version=6.0.4-alpha24&hash=c8f862"
+   dependencies:
+     "@linaria/react": "npm:^6.3.0"
+     canvas-hypertxt: "npm:^1.0.3"
+@@ -1239,7 +1239,7 @@ __metadata:
+     react: ^16.12.0 || 17.x || 18.x || 19.x
+     react-dom: ^16.12.0 || 17.x || 18.x || 19.x
+     react-responsive-carousel: ^3.2.7
+-  checksum: 10c0/91b5f5d66720ca2c2c42b7af798a583561602db6463142bc70844e2e42e414f8620ba3e3f5bd68a075eb2aa6eca45833e217727dc35f90d89f9dad8aaa1d21be
++  checksum: 10c0/c20a6bd6e2f2e229265139532b15a5cd2ef6b4064e43fc02a0d707b1d7858716bd03fe69d35624ea9035d4205f3140f448323c43ab8059b55aa4d2d23ae13742
+   languageName: node
+   linkType: hard
+ 
+@@ -3684,7 +3684,7 @@ __metadata:
+     "@emotion/serialize": "npm:^1.1.3"
+     "@emotion/styled": "npm:^11.14.1"
+     "@floating-ui/react": "npm:^0.27.20"
+-    "@glideapps/glide-data-grid": "npm:6.0.4-alpha24"
++    "@glideapps/glide-data-grid": "patch:@glideapps/glide-data-grid@npm%3A6.0.4-alpha24#~/.yarn/patches/@glideapps-glide-data-grid-npm-6.0.4-alpha24-9c1a40557b.patch"
+     "@glideapps/glide-data-grid-cells": "npm:6.0.4-alpha24"
+     "@glideapps/glide-data-grid-source": "npm:6.0.4-alpha24"
+     "@internationalized/date": "npm:^3.12.4"

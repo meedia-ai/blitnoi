@@ -1,0 +1,56 @@
+--- a/frontend/lib/src/components/widgets/DataFrame/hooks/useLazyDataLoader.ts
++++ b/frontend/lib/src/components/widgets/DataFrame/hooks/useLazyDataLoader.ts
+@@ -241 +241 @@
+-    [flushPendingRequests]
++    [pendingRef, flushPendingRequests]
+--- a/frontend/lib/src/components/widgets/DataFrame/hooks/useLazyDataLoader.test.ts
++++ b/frontend/lib/src/components/widgets/DataFrame/hooks/useLazyDataLoader.test.ts
+@@ -22 +22,4 @@
+-import type { DataframeChunkResponsePayload } from "@streamlit/protobuf"
++import {
++  SortState,
++  type DataframeChunkResponsePayload,
++} from "@streamlit/protobuf"
+@@ -118,0 +122,42 @@
++  it("loads painted cells after sorting without requiring a scroll", async () => {
++    const { client, request } = makeClient(() =>
++      Promise.resolve({
++        sourceId: SOURCE_ID,
++        offset: 0,
++        arrowData: { data: UNICODE },
++      })
++    )
++    const initialChunk = new Quiver({ data: UNICODE })
++    const { result, rerender } = renderHook(
++      ({ descending }) =>
++        useLazyDataLoader({
++          initialChunk,
++          columns: MOCK_COLUMNS,
++          numRows: 4,
++          sourceId: SOURCE_ID,
++          pageSize: PAGE_SIZE,
++          sortState: { column: "column-c1-0", descending },
++          backendOperationClient: client,
++        }),
++      { initialProps: { descending: false } }
++    )
++    result.current.getCellContent([1, 0])
++    await waitFor(() => expect(request).toHaveBeenCalledTimes(1))
++    await waitFor(() =>
++      expect(result.current.getCellContent([1, 0]).kind).not.toBe(
++        GridCellKind.Loading
++      )
++    )
++    rerender({ descending: true })
++    result.current.getCellContent([1, 0])
++    await waitFor(() => expect(request).toHaveBeenCalledTimes(2))
++    expect(request).toHaveBeenLastCalledWith(
++      expect.objectContaining({
++        sort: {
++          column: "column-c1-0",
++          direction: SortState.SortDirection.DESCENDING,
++        },
++      })
++    )
++  })
++

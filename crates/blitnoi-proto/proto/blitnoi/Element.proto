@@ -1,0 +1,16 @@
+// Blitnoï's fields of Streamlit's `Element` (streamlit/proto/Element.proto), a
+// Tier 3 extension (docs/specs/extensions_policy.md, §5). build.rs adds them
+// to the generated `Element`, whose encoding then ends with them; the vendored
+// file stays as it is. Field numbers are recorded in FIELDS.md.
+
+syntax = "proto3";
+
+package blitnoi;
+
+message Element {
+  // Whether the widget takes the keyboard focus when it appears on the
+  // page, Blitnoï's `focus` (docs/specs/speci_issue_3899.md, FR-2): the
+  // patched frontend focuses its first control once, when its element
+  // mounts. Unset for a widget that does not ask.
+  optional bool blitnoi_focus = 1010;
+}

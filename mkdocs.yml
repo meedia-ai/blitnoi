@@ -1,0 +1,224 @@
+# The documentation site: `uv run --isolated --only-group docs mkdocs serve`,
+# or `mkdocs build --strict` into site/.
+site_name: Blitnoï
+site_description: Streamlit apps on a Rust engine built for scale, and what Blitnoï adds to Streamlit.
+site_url: https://meedia-ai.github.io/blitnoi/
+repo_url: https://github.com/meedia-ai/blitnoi
+repo_name: meedia-ai/blitnoi
+edit_uri: edit/main/docs/
+copyright: Copyright © 2026 meeDIA. Apache License 2.0. Streamlit is a trademark of Snowflake Inc.
+
+docs_dir: docs
+site_dir: site
+strict: true
+
+# Left out of the site: what is not published with the project, the design
+# documents, reviews, measurements, upgrade notes and studies.
+exclude_docs: |
+  IP/
+  benchmarks/
+  design/
+  misc/
+  presentation/
+  tech-report/
+  upgrades/
+  /*-review.md
+  .gitkeep
+
+hooks:
+  - scripts/mkdocs_hooks.py
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+
+extra:
+  source_branch: main
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/meedia-ai/blitnoi
+
+extra_css:
+  - assets/blitnoi.css
+
+theme:
+  name: material
+  language: en
+  logo: assets/blitnoi-icon.svg
+  favicon: assets/blitnoi-icon.svg
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-sunny
+        name: Light mode
+  features:
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - navigation.footer
+    - navigation.instant
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+
+markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+
+nav:
+  - Home: README.md
+  - User guide:
+      - Getting started: getting-started.md
+      - Compatibility with Streamlit: compatibility.md
+      - Extensions:
+          - extensions/README.md
+          - Layout and display:
+              - extensions/margins-and-density.md
+              - extensions/grid-layout.md
+              - extensions/sparsified-tables.md
+              - extensions/cell-tooltips.md
+              - extensions/focus.md
+              - extensions/run-under-way.md
+          - Forms and data:
+              - extensions/form-validation.md
+              - extensions/cross-filtering.md
+              - extensions/uploads-on-disk.md
+              - extensions/object-storage.md
+              - extensions/browser-storage.md
+              - extensions/image-annotation.md
+              - extensions/occ-viewer.md
+          - Running the script:
+              - extensions/native-asyncio.md
+              - extensions/background-tasks.md
+              - extensions/shared-state.md
+              - extensions/shared-cache.md
+              - extensions/session-hooks.md
+              - extensions/durable-sessions.md
+              - extensions/expired-sessions.md
+          - Languages:
+              - extensions/i18n.md
+          - Sharing and distributing:
+              - extensions/static-snapshots.md
+              - extensions/installed-app.md
+              - extensions/page-metadata.md
+              - extensions/app-in-the-browser.md
+              - extensions/app-as-executable.md
+          - Operating:
+              - extensions/accounts-and-sign-in.md
+              - extensions/observability.md
+              - extensions/overload.md
+              - extensions/gateway.md
+      - Guides:
+          - async-apps.md
+          - background-tasks.md
+          - polling.md
+          - shared-state.md
+          - shared-cache.md
+          - sessions.md
+          - session-protocol.md
+          - authentication.md
+          - directory.md
+          - image-annotation.md
+          - occ-viewer.md
+          - object-storage.md
+          - bundle.md
+      - Running in production:
+          - deploy.md
+          - gateway.md
+          - observability.md
+          - security.md
+          - performance.md
+      - Changelog: changelog.md
+  - Developer guide:
+      - Building from source: building.md
+      - Contributing: contributing.md
+      - Architecture: architecture.md
+      - How extensions work: extension-internals.md
+      - Parity testing: parity.md
+      - Roadmap: roadmap.md
+      - Specifications:
+          - specs/README.md
+          - Policy and planning:
+              - specs/extensions_policy.md
+              - specs/new_features.md
+          - Extensions:
+              - specs/occ_viewer.md
+              - specs/speci_issue_875.md
+              - specs/speci_issue_1370.md
+              - specs/wasm_spike.md
+              - specs/speci_issue_16157.md
+              - specs/speci_issue_6687.md
+              - specs/speci_issue_6867.md
+              - specs/speci_issue_12395.md
+              - specs/speci_issue_12325.md
+              - specs/speci_issue_10827.md
+              - specs/speci_issue_3899.md
+              - specs/speci_issue_11101.md
+              - specs/session_guard.md
+              - specs/streamlit_imports.md
+              - specs/speci_issue_1353.md
+              - specs/speci_issue_7688.md
+              - specs/speci_issue_8488.md
+              - specs/speci_issue_9159.md
+              - specs/overload.md
+              - specs/speci_issue_6336.md
+              - specs/speci_issue_7648.md
+              - specs/speci_issue_552.md
+              - specs/speci_issue_11832.md
+              - specs/speci_issue_7165.md
+              - specs/speci_issue_10126.md
+              - specs/gateway_contract.md
+              - specs/speci_issue_6602.md
+              - specs/speci_issue_5849.md
+              - specs/speci_issue_8518.md
+              - specs/speci_issue_5370.md
+              - specs/speci_issue_10067.md
+              - specs/speci_issue_611.md
+              - specs/speci_issue_5105.md
+              - specs/speci_issue_1628.md
+              - specs/speci_issue_7564.md
+              - specs/speci_issue_904.md
+              - specs/speci_issue_3018.md
+          - Session protocol:
+              - specs/ui-latency.md
+              - specs/session_painted_signal.md
+              - specs/session_protocol_implementation.md
+              - specs/session_protocol.md
+              - specs/session_protocol_audit.md
+          - Defects of Streamlit's frontend:
+              - specs/dataframe_stale_focus.md
+              - specs/blocking_finalizers.md
+              - specs/tabs_stale_focus.md

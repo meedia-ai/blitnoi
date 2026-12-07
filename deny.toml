@@ -1,0 +1,64 @@
+# cargo deny's settings: what scripts/check.sh and the CI hold the
+# dependencies to. The licenses are those THIRD-PARTY-LICENSES lists, which
+# scripts/generate-third-party-licenses.py writes; an expression that offers
+# a choice passes when one of its licenses is here.
+
+[graph]
+# The platforms Blitnoï ships to (the public release workflow): the
+# extension's wheels for Linux and Windows, the launchers of `blitnoi
+# bundle`, and the browser wheel.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+    "x86_64-pc-windows-msvc",
+    "x86_64-pc-windows-gnu",
+    "wasm32-unknown-emscripten",
+]
+# The launcher's window too, which brings tao and wry.
+all-features = true
+
+[advisories]
+# As .cargo/audit.toml, which cargo audit reads: each one names what
+# brings it and why it cannot go yet.
+ignore = [
+    { id = "RUSTSEC-2024-0429", reason = "glib 0.18's VariantStrIter, under gtk 0.18, which tao and wry take on Linux for the launcher's window; tao 0.37 is the latest, and Blitnoï calls no glib API" },
+    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error, unmaintained, a build dependency of glib-macros under the same gtk 0.18" },
+]
+
+[licenses]
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    # tiny-keccak, which const-random's macro runs at build time.
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+# wry's dependency on Linux, which cargo deny keeps in the graph although
+# blitnoi-launch takes wry on Windows alone: no shipped build links it
+# (`cargo tree --all-features --target <each target above> -i option-ext`
+# finds nothing).
+[[licenses.exceptions]]
+crate = "option-ext"
+allow = ["MPL-2.0"]
+
+[bans]
+# 41 crates are in the lock at two or three versions, nearly all through
+# other crates' dependencies: reported, not refused.
+multiple-versions = "warn"
+wildcards = "deny"
+# The workspace's own crates, by path.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

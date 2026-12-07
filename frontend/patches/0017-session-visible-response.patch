@@ -1,0 +1,114 @@
+--- a/frontend/connection/src/SessionTransport.ts
++++ b/frontend/connection/src/SessionTransport.ts
+@@ -1,5 +1,10 @@
+ // Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
+-import { BackMsg, blitnoi, ClientState, WidgetState } from "@streamlit/protobuf"
++import {
++  BackMsg,
++  blitnoi,
++  ClientState,
++  WidgetState,
++} from "@streamlit/protobuf"
+ import {
+   SessionState,
+   SnapshotStaging,
+@@ -25,6 +30,19 @@
+   error?: unknown
+   next?: ReceivedFrame
+   consumed: boolean
++}
++
++/** Small visible changes already batched by the server should reach their
++ * slots immediately, even while the script continues running. Keep-only
++ * traffic and initial insert streams can still share a rendering deadline. */
++function changesVisibleContent(
++  update: blitnoi.session.v1.Update.$Properties
++): boolean {
++  return (
++    update.operations?.some(
++      op => !!(op.replace || op.remove || op.transients)
++    ) ?? false
++  )
+ }
+ 
+ interface Identity {
+@@ -299,6 +317,7 @@
+     if (
+       !update ||
+       update.operations?.some(op => op.runStarted || op.runFinished) ||
++      (this.batchDelayMs === undefined && changesVisibleContent(update)) ||
+       this.queuedBytes >= safeNumber(this.limits.creditBytes) / 2
+     )
+       this.flushBatch?.()
+@@ -327,7 +346,11 @@
+               delay > 0 &&
+               !entry.next &&
+               this.queuedBytes < safeNumber(this.limits.creditBytes) / 2 &&
+-              !frame.update.operations?.some(op => op.runFinished)
++              !frame.update.operations?.some(op => op.runFinished) &&
++              !(
++                this.batchDelayMs === undefined &&
++                changesVisibleContent(frame.update)
++              )
+             ) {
+               await new Promise<void>(resolve => {
+                 let timer: ReturnType<typeof setTimeout> | undefined
+--- a/frontend/connection/src/SessionTransport.test.ts
++++ b/frontend/connection/src/SessionTransport.test.ts
+@@ -290,7 +290,8 @@
+ }
+ 
+ it("echoes the served build identity in Hello", () => {
+-  document.head.innerHTML = '<meta name="blitnoi-session-build" content="0abc">'
++  document.head.innerHTML =
++    '<meta name="blitnoi-session-build" content="0abc">'
+   const { sent } = setup()
+   expect(sent[0].hello?.appBuild).toBe("0abc")
+   document.head.innerHTML = '<meta name="blitnoi-session-build" content="x!">'
+@@ -741,3 +742,46 @@
+   expect(integer(client.state.revision.version)).toBe(2n)
+   client.close()
+ })
++
++it("commits a visible replacement on a large page before a running script finishes", async () => {
++  const { client, callbacks, sent } = setup(null)
++  await client.receive(welcome())
++  const nodes = Array.from({ length: 300 }, (_, index) => ({
++    key: index + 1,
++    path: [0, index],
++    runId: "old",
++    generation: 1,
++    content: { kind: 2, data: new Uint8Array() },
++  }))
++  await client.receive(
++    batchFrame(
++      0,
++      nodes.map(insert => ({ insert }))
++    )
++  )
++  vi.mocked(callbacks.state).mockClear()
++  const starting = client.receive(
++    batchFrame(1, [{ runStarted: { runId: "next" } }])
++  )
++  await vi.advanceTimersByTimeAsync(0)
++  expect(callbacks.state).not.toHaveBeenCalled()
++  const replacing = client.receive(
++    batchFrame(2, [
++      {
++        replace: {
++          ...nodes[0],
++          runId: "next",
++          generation: 3,
++        },
++      },
++    ])
++  )
++  await vi.advanceTimersByTimeAsync(0)
++  await Promise.all([starting, replacing])
++  expect(callbacks.state).toHaveBeenCalledOnce()
++  expect(integer(client.state.revision.version)).toBe(3n)
++  expect(sent.some(value => integer(value.ack?.applied?.version) === 3n)).toBe(
++    false
++  )
++  client.close()
++})

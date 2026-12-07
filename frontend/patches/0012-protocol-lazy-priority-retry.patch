@@ -1,0 +1,140 @@
+--- a/frontend/app/src/SessionDataframes.ts
++++ b/frontend/app/src/SessionDataframes.ts
+@@ -22,0 +23 @@
++    visible: () => boolean,
+@@ -25,0 +27,2 @@
++  /** Whether the dataframe at this position is in the viewport (S-30). */
++  visible?: (binding: Binding) => boolean
+@@ -31,0 +35 @@
++  visible: () => boolean
+@@ -98,0 +103,2 @@
++    const visible = (): boolean =>
++      this.callbacks.visible?.(binding) ?? true
+@@ -99,0 +106 @@
++      visible,
+@@ -153 +160 @@
+-            .acquire(scope, reference, true)
++            .acquire(scope, reference, visible())
+@@ -158,3 +165,8 @@
+-          await this.callbacks.present(bytes.byteLength, current, async () => {
+-            result = DataframeChunkResponsePayload.decode(bytes)
+-          })
++          await this.callbacks.present(
++            bytes.byteLength,
++            visible,
++            current,
++            async () => {
++              result = DataframeChunkResponsePayload.decode(bytes)
++            }
++          )
+@@ -200 +212,7 @@
+-      const job = this.queue[0]
++      // Selections of visible dataframes resolve first (S-30); among equals,
++      // in request order.
++      const index = Math.max(
++        0,
++        this.queue.findIndex(job => job.visible())
++      )
++      const job = this.queue[index]
+@@ -202 +220 @@
+-        this.queue.shift()
++        this.queue.splice(index, 1)
+@@ -207 +225 @@
+-      this.queue.shift()
++      this.queue.splice(index, 1)
+--- a/frontend/app/src/SessionDataframes.test.ts
++++ b/frontend/app/src/SessionDataframes.test.ts
+@@ -1 +1,4 @@
+-import { DataframeChunkResponsePayload } from "@streamlit/protobuf"
++import {
++  DataframeChunkRequestPayload,
++  DataframeChunkResponsePayload,
++} from "@streamlit/protobuf"
+@@ -50,0 +54 @@
++      _visible: () => boolean,
+@@ -151,0 +156,46 @@
++})
++
++it("resolves the selections of visible dataframes before offscreen ones", async () => {
++  const started: string[] = []
++  const gates = new Map<string, () => void>()
++  const fetcher = vi.fn(async (_url: string, init?: RequestInit) => {
++    const body = DataframeChunkRequestPayload.decode(
++      new Uint8Array(init?.body as ArrayBuffer)
++    )
++    started.push(body.sourceId)
++    await new Promise<void>(resolve => gates.set(body.sourceId, resolve))
++    throw new Error("stopped")
++  })
++  const visible = new Set(["shown"])
++  const client = new SessionDataframes(
++    {
++      scope: () => ({
++        baseURL: "https://app.example/",
++        session: "s",
++        ticket: "t",
++        tab: "tab",
++        epoch: "epoch",
++        authorizationVersion: "1",
++      }),
++      binding: source => ({ key: source, generation: "1" }),
++      payloads: () => {
++        throw new Error("unused")
++      },
++      present: async (_size, _visible, _current, run) => run(),
++      visible: binding => visible.has(binding.key),
++    },
++    fetcher as unknown as typeof fetch
++  )
++  // Two selections run at once; the rest wait. The visible dataframe's
++  // selection, requested last, is taken before the offscreen ones.
++  const requests = ["a", "b", "c", "shown"].map(source =>
++    client.load({ sourceId: source, offset: 0, limit: 10 }).catch(() => {})
++  )
++  await vi.waitFor(() => expect(started).toHaveLength(2))
++  expect(started).toEqual(["a", "b"])
++  gates.get("a")?.()
++  await vi.waitFor(() => expect(started).toHaveLength(3))
++  expect(started).toEqual(["a", "b", "shown"])
++  for (const gate of gates.values()) gate()
++  client.cancelAll()
++  await Promise.all(requests)
+--- a/frontend/app/src/SessionView.ts
++++ b/frontend/app/src/SessionView.ts
+@@ -63,2 +63,3 @@
+-    present: (size, current, run) =>
+-      this.presentation.enqueue(size, () => true, current, run),
++    present: (size, visible, current, run) =>
++      this.presentation.enqueue(size, visible, current, run),
++    visible: binding => this.visible(binding.key),
+@@ -65,0 +67,4 @@
++  /** Payload jobs that failed, by job, with when: they are tried again when
++   * their position is in view after a cooldown, or on a new authorization
++   * context, without a reload (S-29). */
++  private readonly failed = new Map<string, number>()
+@@ -157,0 +163,2 @@
++      if (!node) for (const job of [...this.failed.keys()])
++        if (job.split("#")[0] === key) this.failed.delete(job)
+@@ -243,0 +251,9 @@
++    // A failed payload is tried again once its position is in view and the
++    // cooldown has passed; the content store's own cooldown bounds requests.
++    for (const [job, at] of [...this.failed]) {
++      const key = job.split("#")[0]
++      if (Date.now() - at >= 30_000 && this.visible(key)) {
++        this.failed.delete(job)
++        this.waiting.add(job)
++      }
++    }
+@@ -310 +326,2 @@
+-          if (!this.closed && this.fetching.get(job) === pending)
++          if (!this.closed && this.fetching.get(job) === pending) {
++            this.failed.set(job, Date.now())
+@@ -311,0 +329 @@
++          }
+@@ -343,0 +362 @@
++    this.failed.clear()
+--- a/frontend/lib/src/render-tree/SessionRenderTree.ts
++++ b/frontend/lib/src/render-tree/SessionRenderTree.ts
+@@ -323 +323 @@
+-      "Content unavailable. Check your connection or reload the page."
++      "Content unavailable. It is fetched again when shown; check your connection or reload the page."

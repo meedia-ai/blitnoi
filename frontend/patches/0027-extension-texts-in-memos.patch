@@ -1,0 +1,312 @@
+--- a/frontend/connection/src/BuiltinTexts.ts
++++ b/frontend/connection/src/BuiltinTexts.ts
+@@ -1,6 +1,15 @@
+ // Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
+ let texts: ReadonlyMap<string, string> = new Map()
++let textsJson = "{}"
++let translator: typeof translate = (text, values) => translate(text, values)
++/** `translate`, as a function that is another one once the texts' content
++ * changes, and the same at a run that sends them again: a translation
++ * computed in a `useMemo` calls it and lists it among its dependencies. */
++export function builtinTranslator(): typeof translate {
++  return translator
++}
+ export function setBuiltinTexts(json: string): void {
++  if (json === textsJson) return
+   const value: unknown = JSON.parse(json)
+   if (
+     !value ||
+@@ -10,6 +19,8 @@
+   )
+     throw new Error("invalid_builtin_texts")
+   texts = new Map(Object.entries(value as Record<string, string>))
++  textsJson = json
++  translator = (text, values) => translate(text, values)
+ }
+ export function translate(
+   text: string,
+--- a/frontend/connection/src/index.ts
++++ b/frontend/connection/src/index.ts
+@@ -43,4 +43,8 @@
+ export type { SessionCallbacks } from "./SessionTransport"
+ 
+ export { browserStorage } from "./BrowserStorage"
+-export { translate, setBuiltinTexts } from "./BuiltinTexts"
++export {
++  builtinTranslator,
++  translate,
++  setBuiltinTexts,
++} from "./BuiltinTexts"
+--- a/frontend/lib/src/components/elements/PlotlyChart/PlotlyChart.tsx
++++ b/frontend/lib/src/components/elements/PlotlyChart/PlotlyChart.tsx
+@@ -27,7 +27,7 @@
+ 
+ import type * as Plotly from "plotly.js"
+ 
+-import { translate } from "@streamlit/connection"
++import { builtinTranslator } from "@streamlit/connection"
+ import {
+   PlotlyChart as PlotlyChartProto,
+   type streamlit,
+@@ -190,6 +190,8 @@
+     isSelectionActivated &&
+     element.selectionMode.includes(PlotlyChartProto.SelectionMode.POINTS)
+ 
++  // A language change names the fullscreen button again.
++  const translateText = builtinTranslator()
+   const plotlyConfig = useMemo(() => {
+     const config = migratePlotlyMapboxConfig(
+       (element.config ? JSON.parse(element.config) : {}) as Plotly.Config
+@@ -199,8 +201,8 @@
+     if (disableFullscreenMode !== true) {
+       // Add a fullscreen button to the plotly toolbar:
+       const fullscreenLabel = isFullScreen
+-        ? translate("Close fullscreen")
+-        : translate("Fullscreen")
++        ? translateText("Close fullscreen")
++        : translateText("Fullscreen")
+       config.modeBarButtonsToAdd = [
+         {
+           name: fullscreenLabel,
+@@ -272,6 +274,7 @@
+     isBoxSelectionActivated,
+     collapse,
+     expand,
++    translateText,
+   ])
+ 
+   useEffect(() => {
+--- a/frontend/lib/src/components/widgets/DateInput/RangeDateInput.tsx
++++ b/frontend/lib/src/components/widgets/DateInput/RangeDateInput.tsx
+@@ -47,7 +47,7 @@
+   RangeCalendarStateContext,
+ } from "react-aria-components"
+ 
+-import { translate } from "@streamlit/connection"
++import { builtinTranslator, translate } from "@streamlit/connection"
+ 
+ import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
+ import Icon from "~lib/components/shared/Icon/Icon"
+@@ -449,13 +449,16 @@
+   const safeLocale = useMemo(() => getSafeLocale(locale), [locale])
+   // today() inside getQuickSelectPresets is intentionally not a dep — the
+   // component remounts on each script rerun, so stale-day is not possible.
++  // The translator is: it changes with the built-in texts, so a language
++  // change labels the presets again.
++  const translateText = builtinTranslator()
+   const quickSelectPresets = useMemo(() => {
+-    const presets = getQuickSelectPresets()
++    const presets = getQuickSelectPresets(translateText)
+     if (!maxDate) return presets
+     return presets
+       .filter(p => p.start.compare(maxDate) <= 0)
+       .map(p => (p.end.compare(maxDate) > 0 ? { ...p, end: maxDate } : p))
+-  }, [maxDate])
++  }, [maxDate, translateText])
+   const quickSelectRef = useRef<HTMLDivElement>(null)
+ 
+   const clearButtonRef = useRef<HTMLButtonElement | null>(null)
+--- a/frontend/lib/src/components/widgets/DateInput/dateInputUtils.ts
++++ b/frontend/lib/src/components/widgets/DateInput/dateInputUtils.ts
+@@ -193,37 +193,39 @@
+ }
+ 
+ /** Range-mode quick-select presets. `end` is always today. */
+-export function getQuickSelectPresets(): QuickSelectPreset[] {
++export function getQuickSelectPresets(
++  translateText: typeof translate = translate
++): QuickSelectPreset[] {
+   const end = today(getLocalTimeZone())
+   return [
+     {
+       id: "pastWeek",
+-      label: translate("Past Week"),
++      label: translateText("Past Week"),
+       start: end.subtract({ weeks: 1 }),
+     },
+     {
+       id: "pastMonth",
+-      label: translate("Past Month"),
++      label: translateText("Past Month"),
+       start: end.subtract({ months: 1 }),
+     },
+     {
+       id: "pastThreeMonths",
+-      label: translate("Past 3 Months"),
++      label: translateText("Past 3 Months"),
+       start: end.subtract({ months: 3 }),
+     },
+     {
+       id: "pastSixMonths",
+-      label: translate("Past 6 Months"),
++      label: translateText("Past 6 Months"),
+       start: end.subtract({ months: 6 }),
+     },
+     {
+       id: "pastYear",
+-      label: translate("Past Year"),
++      label: translateText("Past Year"),
+       start: end.subtract({ years: 1 }),
+     },
+     {
+       id: "pastTwoYears",
+-      label: translate("Past 2 Years"),
++      label: translateText("Past 2 Years"),
+       start: end.subtract({ years: 2 }),
+     },
+   ].map(({ id, label, start }) => ({ id, label, start, end }))
+--- a/frontend/lib/src/components/widgets/Multiselect/Multiselect.tsx
++++ b/frontend/lib/src/components/widgets/Multiselect/Multiselect.tsx
+@@ -38,7 +38,7 @@
+   Virtualizer,
+ } from "react-aria-components"
+ 
+-import { translate } from "@streamlit/connection"
++import { builtinTranslator, translate } from "@streamlit/connection"
+ import {
+   type MultiSelect as MultiSelectProto,
+   streamlit,
+@@ -386,19 +386,21 @@
+     [theme.sizes.dropdownItemHeight]
+   )
+ 
++  // A language change computes these texts again.
++  const translateText = builtinTranslator()
+   // maxSelections === 0 means "no limit"
+   const noResultsMsg = useMemo(() => {
+-    if (element.maxSelections === 0) return translate("No results")
++    if (element.maxSelections === 0) return translateText("No results")
+     if (value.length >= element.maxSelections) {
+-      return translate(
++      return translateText(
+         element.maxSelections === 1
+           ? "You can only select up to {n} option. Remove an option first."
+           : "You can only select up to {n} options. Remove an option first.",
+         { n: element.maxSelections }
+       )
+     }
+-    return translate("No results")
+-  }, [element.maxSelections, value.length])
++    return translateText("No results")
++  }, [element.maxSelections, value.length, translateText])
+ 
+   // Tracks the previous selection count to distinguish additions from removals.
+   const prevValueLengthRef = useRef(value.length)
+--- a/frontend/lib/src/hooks/useMultiselectFiltering.test.ts
++++ b/frontend/lib/src/hooks/useMultiselectFiltering.test.ts
+@@ -14,10 +14,15 @@
+  * limitations under the License.
+  */
+ 
++import { renderHook } from "@testing-library/react"
++
++import { setBuiltinTexts } from "@streamlit/connection"
++
+ import {
+   SELECT_ALL_ALWAYS,
+   SELECT_ALL_DEFAULT_THRESHOLD,
+   shouldShowBulkAction,
++  useMultiselectFiltering,
+ } from "./useMultiselectFiltering"
+ 
+ describe("shouldShowBulkAction", () => {
+@@ -48,3 +53,53 @@
+     }
+   )
+ })
++
++describe("useMultiselectFiltering's bulk action", () => {
++  afterEach(() => {
++    setBuiltinTexts("{}")
++  })
++
++  it("follows a change of the built-in texts at the next render", () => {
++    const props = {
++      options: ["a", "b", "c"],
++      selectedValues: [],
++      inputValue: "",
++      filterActive: false,
++      acceptNewOptions: false,
++      maxSelections: 0,
++    }
++    setBuiltinTexts(JSON.stringify({ "Select all": "Tout sélectionner" }))
++    const { result, rerender } = renderHook(() =>
++      useMultiselectFiltering(props)
++    )
++    expect(result.current.displayOptions[0].label).toBe("Tout sélectionner")
++
++    // Another language, with the same props: the memo is computed again.
++    setBuiltinTexts(JSON.stringify({ "Select all": "Alle auswählen" }))
++    rerender()
++    expect(result.current.displayOptions[0].label).toBe("Alle auswählen")
++    expect(result.current.displayOptions[0].label).not.toBe(
++      "Tout sélectionner"
++    )
++  })
++
++  it("keeps its options when the same texts come again", () => {
++    const props = {
++      options: ["a", "b"],
++      selectedValues: [],
++      inputValue: "",
++      filterActive: false,
++      acceptNewOptions: false,
++      maxSelections: 0,
++    }
++    const texts = JSON.stringify({ "Select all": "Tout sélectionner" })
++    setBuiltinTexts(texts)
++    const { result, rerender } = renderHook(() =>
++      useMultiselectFiltering(props)
++    )
++    const first = result.current.displayOptions
++    setBuiltinTexts(texts)
++    rerender()
++    expect(result.current.displayOptions).toBe(first)
++  })
++})
+--- a/frontend/lib/src/hooks/useMultiselectFiltering.ts
++++ b/frontend/lib/src/hooks/useMultiselectFiltering.ts
+@@ -16,7 +16,7 @@
+ 
+ import { useMemo } from "react"
+ 
+-import { translate } from "@streamlit/connection"
++import { builtinTranslator } from "@streamlit/connection"
+ import type { streamlit } from "@streamlit/protobuf"
+ 
+ import {
+@@ -136,6 +136,8 @@
+     overMaxSelections,
+   ])
+ 
++  // A language change labels the bulk actions again.
++  const translateText = builtinTranslator()
+   const displayOptions = useMemo((): MultiselectOption[] => {
+     if (overMaxSelections) return []
+ 
+@@ -145,7 +147,7 @@
+       if (filterActive && inputValue.trim()) {
+         result.push({
+           id: SELECT_MATCHES_ID,
+-          label: translate("Select {n} matches", {
++          label: translateText("Select {n} matches", {
+             n: filteredOptions.length,
+           }),
+           value: SELECT_MATCHES_ID,
+@@ -154,7 +156,7 @@
+       } else {
+         result.push({
+           id: SELECT_ALL_ID,
+-          label: translate("Select all"),
++          label: translateText("Select all"),
+           value: SELECT_ALL_ID,
+           isBulkAction: true,
+         })
+@@ -188,6 +190,7 @@
+     acceptNewOptions,
+     overMaxSelections,
+     selectAll,
++    translateText,
+   ])
+ 
+   return { displayOptions, resolvedFilterMode }

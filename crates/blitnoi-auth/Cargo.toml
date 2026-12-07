@@ -1,0 +1,20 @@
+[package]
+name = "blitnoi-auth"
+description = "Password hashing and the LDAP client of Blitnoï's sign-in providers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+argon2.workspace = true
+bcrypt.workspace = true
+ldap3.workspace = true
+rustls.workspace = true
+rustls-native-certs.workspace = true
+tokio = { workspace = true, features = ["rt", "time"] }
+
+[lints]
+workspace = true

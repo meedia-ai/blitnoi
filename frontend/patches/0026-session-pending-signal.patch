@@ -1,0 +1,40 @@
+--- a/frontend/app/src/SessionView.ts
++++ b/frontend/app/src/SessionView.ts
+@@ -329,6 +329,7 @@
+   }
+ 
+   private pump(): void {
++    this.reportPending()
+     const scope = this.callbacks.scope()
+     if (this.closed || !this.model || !scope) return
+     // Layout is observed only once a page has payloads to prioritize: a page
+@@ -430,6 +431,21 @@
+         })
+     }
+     this.scheduleRetry()
++    this.reportPending()
++  }
++
++  /** Blitnoï extension: how many contents fetched apart (S-26) the page
++   * has not shown yet, on `<html data-blitnoi-pending>`, for end-to-end
++   * tests. Until such a content arrives, its position shows what it showed
++   * before, the previous run's element included; a run's response is
++   * entirely painted once the app is not running and this reads 0
++   * (docs/specs/session_painted_signal.md). A content that failed counts
++   * no more: it shows that it is unavailable. */
++  private reportPending(): void {
++    const pending = String(this.waiting.size + this.fetching.size)
++    const root = document.documentElement
++    if (root.dataset.blitnoiPending !== pending)
++      root.dataset.blitnoiPending = pending
+   }
+ 
+   private scheduleRetry(): void {
+@@ -498,6 +514,7 @@
+     this.fetching.clear()
+     this.waiting.clear()
+     this.failed.clear()
++    this.reportPending()
+     if (this.retryTimer) clearTimeout(this.retryTimer)
+     this.retryTimer = undefined
+     this.payloads?.cancelAll()

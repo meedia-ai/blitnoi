@@ -1,0 +1,4318 @@
+--- a/frontend/app/src/App.tsx
++++ b/frontend/app/src/App.tsx
+@@ -1,3 +1,4 @@
++import { postTask, cancelTask } from "@streamlit/lib"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -14,6 +15,10 @@
+  * limitations under the License.
+  */
+ 
++import { SessionView } from "./SessionView"
++import * as SessionProto from "@streamlit/protobuf"
++import type { SessionCallbacks } from "@streamlit/connection"
++
+ import { createRef, type JSX, PureComponent, type ReactNode } from "react"
+ 
+ import { enableMapSet, enablePatches } from "immer"
+@@ -58,6 +63,8 @@ import { SessionEventDispatcher } from "@streamlit/app/src/SessionEventDispatche
+ import { StyledApp } from "@streamlit/app/src/styled-components"
+ import getBrowserInfo from "@streamlit/app/src/util/getBrowserInfo"
+ import {
++  browserStorage,
++  setBuiltinTexts,
+   type AppConfig,
+   ConnectionManager,
+   ConnectionState,
+@@ -320,6 +327,10 @@ declare global {
+ }
+ 
+ export class App extends PureComponent<Props, State> {
++  private blitnoiVersion = ""
++  private sessionProtocolEnabled = false
++  private sessionRuntimeReady = false
++  private sessionView?: SessionView
+   private readonly endpoints: StreamlitEndpoints
+ 
+   private readonly sessionInfo = new SessionInfo()
+@@ -731,7 +742,63 @@ export class App extends PureComponent<Props, State> {
+ 
+     this.applyInitialHostConfig()
+ 
++    let sessionCallbacks: SessionCallbacks | undefined
++    {
++      const view = new SessionView({
++        commit: elements =>
++          new Promise<void>(resolve => {
++            // This boundary runs from the transport, outside React rendering.
++            // Flush the commit and its synchronous effects before acknowledging.
++            flushSync(() => this.setState({ elements }, resolve))
++          }),
++        newSession: session => this.handleNewSession(session),
++        metadata: metadata => this.handleSessionMetadata(metadata),
++        finished: status => this.handleScriptFinished(status),
++        failed: code =>
++          this.showError("Content unavailable", { message: code }),
++        scope: () => this.connectionManager?.session?.scope,
++        clearForm: formId => this.widgetMgr.clearForm(formId),
++      })
++      this.sessionView = view
++      sessionCallbacks = {
++        welcome: welcome => {
++          this.sessionRuntimeReady =
++            welcome.runtimeReady || welcome.runtimeRebuilding
++          browserStorage.bind((report: string) =>
++            this.connectionManager?.session?.send({
++              blitnoiClientStorage: report,
++            })
++          )
++        },
++        state: (state, update) => {
++          if (!("changed" in update) && update.widgets)
++            this.widgetMgr.restoreSessionWidgets(update.widgets)
++          return view.update(state, update)
++        },
++        effect: effect => view.effect(effect),
++        outcome: outcome => {
++          if (
++            outcome.status ===
++            SessionProto.blitnoi.session.v1.CommandOutcome.Status
++              .OUTCOME_UNKNOWN
++          )
++            this.showError("Action outcome unknown", {
++              message:
++                "The server restarted while handling this action. Check its result before trying again.",
++            })
++          else if (
++            outcome.status ===
++            SessionProto.blitnoi.session.v1.CommandOutcome.Status.REJECTED
++          )
++            this.showError("Action rejected", { message: outcome.code })
++        },
++        heartbeat: () => this.handleHeartbeatAck(),
++        failed: code => LOG.error(`Session protocol: ${code}`),
++      }
++    }
+     this.connectionManager = new ConnectionManager({
++      sessionCallbacks,
++      sessionEnabled: () => this.sessionProtocolEnabled,
+       getLastSessionId: () => this.sessionInfo.last?.sessionId,
+       endpoints: this.endpoints,
+       onMessage: this.handleMessage,
+@@ -753,6 +820,32 @@ export class App extends PureComponent<Props, State> {
+         })
+       },
+       onHostConfigResp: (response: IHostConfigProperties) => {
++        const enabled =
++          (
++            response as IHostConfigProperties & {
++              blitnoiSessionProtocol?: boolean
++            }
++          ).blitnoiSessionProtocol === true
++        if (!this.connectionManager?.session)
++          this.sessionProtocolEnabled =
++            enabled &&
++            new URLSearchParams(window.location.search).get(
++              "blitnoi_protocol"
++            ) !== "legacy"
++        else if (!enabled) {
++          this.connectionManager.disconnect()
++          this.showError("Session protocol disabled", {
++            message:
++              "The server configuration changed. Reload the page to start a new session.",
++          })
++        }
++        browserStorage.configure(
++          (
++            response as IHostConfigProperties & {
++              blitnoiClientStorage?: { prefix: string }
++            }
++          ).blitnoiClientStorage
++        )
+         // Reconcile window config values with endpoint response.
+         // All provided window config values take precedence over endpoint values:
+         // AppConfig: allowedOrigins, useExternalAuthToken, enableCustomParentMessages, blockErrorDialogs
+@@ -893,6 +986,7 @@ export class App extends PureComponent<Props, State> {
+   }
+ 
+   override componentWillUnmount(): void {
++    this.sessionView?.close()
+     // Needing to disconnect our connection manager + websocket connection is
+     // only needed here to handle the case in dev mode where react hot-reloads
+     // the client as a result of a source code change. In this scenario, the
+@@ -1035,6 +1129,10 @@ export class App extends PureComponent<Props, State> {
+     )
+ 
+     if (newState === ConnectionState.CONNECTED) {
++      if (!this.sessionProtocolEnabled)
++        browserStorage.bind((report: string) =>
++          this.sendBackMsg(new BackMsg({ blitnoiClientStorage: report }))
++        )
+       LOG.info("Reconnected to server.")
+       // Reset the connection error dismissed state when we reconnect
+       if (this.state.connectionErrorDismissed) {
+@@ -1056,13 +1154,15 @@ export class App extends PureComponent<Props, State> {
+         this.state.scriptRunState === ScriptRunState.RERUN_REQUESTED
+ 
+       if (
+-        !this.sessionInfo.last ||
+-        lastRunWasInterrupted ||
+-        wasRerunRequested ||
+-        // Script is using fragments (fragments in last run or
+-        // fragment auto-reruns configured):
+-        this.state.fragmentIdsThisRun.length > 0 ||
+-        this.autoRerunIntervals.size > 0
++        this.sessionProtocolEnabled
++          ? !this.sessionRuntimeReady
++          : !this.sessionInfo.last ||
++            lastRunWasInterrupted ||
++            wasRerunRequested ||
++            // Script is using fragments (fragments in last run or
++            // fragment auto-reruns configured):
++            this.state.fragmentIdsThisRun.length > 0 ||
++            this.autoRerunIntervals.size > 0
+       ) {
+         LOG.info("Requesting a script run.")
+         this.widgetMgr.sendUpdateWidgetsMessage(undefined)
+@@ -1086,7 +1186,7 @@ export class App extends PureComponent<Props, State> {
+         })
+       }
+ 
+-      if (this.sessionInfo.isSet) {
++      if (this.sessionInfo.isSet && !this.sessionProtocolEnabled) {
+         this.sessionInfo.disconnect()
+       }
+ 
+@@ -1137,6 +1237,10 @@ export class App extends PureComponent<Props, State> {
+    */
+   handleMessage = (msgProto: ForwardMsg, size?: ReceivedMessageSize): void => {
+     this.receivedMessagesTracker.recordMessage(msgProto, size)
++    if (msgProto.type !== "delta") this.flushDeltas()
++    if (msgProto.blitnoiTexts) setBuiltinTexts(msgProto.blitnoiTexts)
++    if (msgProto.blitnoiClientStorage)
++      void browserStorage.receive(msgProto.blitnoiClientStorage)
+ 
+     // We don't have an immutableProto here, so we can't use
+     // the dispatchOneOf helper
+@@ -1221,6 +1325,76 @@ export class App extends PureComponent<Props, State> {
+     }
+   }
+ 
++  private handleSessionMetadata(
++    metadata: SessionProto.blitnoi.session.v1.Metadata.$Properties
++  ): void {
++    const bytes = metadata.data ?? new Uint8Array()
++    switch (metadata.kind) {
++      case 1002:
++        setBuiltinTexts(new TextDecoder().decode(bytes))
++        break
++      case 9:
++        this.handleSessionStatusChanged(
++          SessionProto.SessionStatus.decode(bytes)
++        )
++        break
++      case 10:
++        this.handleSessionEvent(SessionProto.SessionEvent.decode(bytes))
++        break
++      case 12:
++        this.handlePageInfoChanged(SessionProto.PageInfo.decode(bytes))
++        break
++      case 13:
++        this.handlePageConfigChanged(SessionProto.PageConfig.decode(bytes))
++        break
++      case 14:
++        this.handleGitInfoChanged(SessionProto.GitInfo.decode(bytes))
++        break
++      case 15:
++        this.handlePageNotFound(SessionProto.PageNotFound.decode(bytes))
++        break
++      case 18:
++        this.handlePageProfileMsg(SessionProto.PageProfile.decode(bytes))
++        break
++      case 19:
++        this.uploadClient.onFileURLsResponse(
++          SessionProto.FileURLsResponse.decode(bytes)
++        )
++        break
++      case 20:
++        this.handleCustomParentMessage(
++          SessionProto.ParentMessage.decode(bytes)
++        )
++        break
++      case 21:
++        this.handleAutoRerun(SessionProto.AutoRerun.decode(bytes))
++        break
++      case 23:
++        this.handleNavigation(SessionProto.Navigation.decode(bytes))
++        break
++      case 24: {
++        const redirect = SessionProto.AuthRedirect.decode(bytes)
++        if (isInChildFrame())
++          this.hostCommunicationMgr.sendMessageToSameOriginHost({
++            type: "REDIRECT_TO_URL",
++            url: redirect.url,
++          })
++        else window.location.href = redirect.url
++        break
++      }
++      case 27:
++        this.backendOperationClient.onResponse(
++          SessionProto.BackendOperationResponse.decode(bytes)
++        )
++        break
++      case 28:
++        this.handleStopAutoRerun(SessionProto.StopAutoRerun.decode(bytes))
++        break
++      default:
++        throw new Error("unsupported_metadata")
++    }
++  }
++
+   handleLogo = (logo: Logo, metadata: ForwardMsgMetadata): void => {
+     this.setState(prevState => {
+       return {
+@@ -1580,6 +1754,8 @@ export class App extends PureComponent<Props, State> {
+     newSessionProto: NewSession,
+     metadata?: ForwardMsgMetadata | null
+   ): void => {
++    this.blitnoiVersion =
++      newSessionProto.initialize?.environmentInfo?.blitnoiVersion || ""
+     const initialize = newSessionProto.initialize as Initialize
+ 
+     if (this.hasStreamlitVersionChanged(initialize)) {
+@@ -1666,6 +1842,10 @@ export class App extends PureComponent<Props, State> {
+ 
+     this.metricsMgr.enqueue("updateReport")
+ 
++    if (this.sessionProtocolEnabled) {
++      this.setState({ scriptRunId, scriptName, appHash: newSessionHash })
++      return
++    }
+     if (
+       appHash === newSessionHash &&
+       prevPageScriptHash === newPageScriptHash
+@@ -2170,11 +2350,14 @@ export class App extends PureComponent<Props, State> {
+               return null
+             }
+             return {
+-              elements: elements.clearStaleNodes(
+-                finishedRun.scriptRunId,
+-                cleanupFragmentIds,
+-                finishedRun.droppedFragmentIds
+-              ),
++              // Apply any pending elements that haven't been applied.
++              elements: this.sessionProtocolEnabled
++                ? elements
++                : elements.clearStaleNodes(
++                    finishedRun.scriptRunId,
++                    cleanupFragmentIds,
++                    finishedRun.droppedFragmentIds
++                  ),
+             }
+           },
+           () => {
+@@ -2310,29 +2493,57 @@ export class App extends PureComponent<Props, State> {
+    * setState updater after handleMessage's try/catch returns, so a throw from
+    * applyDelta there would make React unmount the app.
+    */
++  private deltaBatch: Array<[Delta, ForwardMsgMetadata, string | undefined]> =
++    []
++  private batchOpen = false
++  private unmounted = false
++  private flushDeltas = (): void => {
++    if (!this.deltaBatch.length || this.unmounted) return
++    const batch = this.deltaBatch
++    this.deltaBatch = []
++    this.setState(state => {
++      let elements = state.elements
++      for (const [delta, metadata, hash] of batch)
++        elements = elements.applyDelta(
++          state.scriptRunId,
++          delta,
++          metadata,
++          hash
++        )
++      return { elements }
++    })
++  }
++  private closeDeltaBatch = (): void => {
++    this.batchOpen = false
++    this.flushDeltas()
++  }
+   handleDeltaMsg = (
+-    deltaMsg: Delta,
+-    metadataMsg: ForwardMsgMetadata | null | undefined,
+-    elementHash?: string
++    delta: Delta,
++    metadata: ForwardMsgMetadata | null | undefined,
++    hash?: string
+   ): void => {
+-    if (!metadataMsg || metadataMsg.deltaPath.length < 2) {
++    if (this.unmounted) return
++    if (!metadata || metadata.deltaPath.length < 2) {
+       LOG.error(
+-        `Dropping a ${deltaMsg.type} delta with a missing or invalid delta path.`
++        `Dropping a ${delta.type} delta with a missing or invalid delta path.`
+       )
+       return
+     }
+-
+-    // A delta belongs to the run of the most recent new_session before it.
+-    // Reading scriptRunId from prevState (not this.state) keeps that true,
+-    // because React applies queued updaters in order.
+-    this.setState(prevState => ({
+-      elements: prevState.elements.applyDelta(
+-        prevState.scriptRunId,
+-        deltaMsg,
+-        metadataMsg,
+-        elementHash
+-      ),
+-    }))
++    if (!this.batchOpen) {
++      this.batchOpen = true
++      this.setState(state => ({
++        elements: state.elements.applyDelta(
++          state.scriptRunId,
++          delta,
++          metadata,
++          hash
++        ),
++      }))
++      postTask(this.closeDeltaBatch)
++    } else {
++      this.deltaBatch.push([delta, metadata, hash])
++      if (this.deltaBatch.length >= 64) this.flushDeltas()
++    }
+   }
+ 
+   /**
+@@ -2848,14 +3059,7 @@ export class App extends PureComponent<Props, State> {
+     return "dark"
+   }
+ 
+-  showDeployButton = (): boolean => {
+-    return (
+-      isLocalhost() &&
+-      showDevelopmentOptions(this.state.isOwner, this.state.toolbarMode) &&
+-      this.sessionInfo.isSet &&
+-      !this.sessionInfo.isHello
+-    )
+-  }
++  showDeployButton = (): boolean => false
+ 
+   deployButtonClicked = (): void => {
+     this.metricsMgr.enqueue("menuClick", {
+@@ -3185,7 +3389,8 @@ export class App extends PureComponent<Props, State> {
+                       allowRunOnSave={allowRunOnSave && developmentMode}
+                       streamlitVersion={
+                         this.sessionInfo.isSet
+-                          ? this.sessionInfo.current.streamlitVersion
++                          ? this.blitnoiVersion ||
++                            this.sessionInfo.current.streamlitVersion
+                           : undefined
+                       }
+                     />
+--- /dev/null
++++ b/frontend/app/src/SessionPresentation.test.ts
+@@ -0,0 +1,81 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++import { SessionPresentation } from "./SessionPresentation"
++
++it("splits simultaneous payload completions into separate tasks, visible first", async () => {
++  const tasks: (() => void)[] = []
++  const queue = new SessionPresentation(task => tasks.push(task))
++  const rendered: string[] = []
++  const hidden = queue.enqueue(
++    10,
++    () => false,
++    () => true,
++    async () => {
++      rendered.push("hidden")
++    }
++  )
++  const visible = queue.enqueue(
++    10,
++    () => true,
++    () => true,
++    async () => {
++      rendered.push("visible")
++    }
++  )
++  expect(tasks).toHaveLength(1)
++  tasks.shift()!()
++  await visible
++  expect(rendered).toEqual(["visible"])
++  await Promise.resolve()
++  tasks.shift()!()
++  await hidden
++  expect(rendered).toEqual(["visible", "hidden"])
++})
++
++it("cancels obsolete queued work before decoding and releases its byte budget", async () => {
++  const tasks: (() => void)[] = []
++  const queue = new SessionPresentation(task => tasks.push(task), 10, 2)
++  let current = true
++  const decode = vi.fn(async () => {})
++  const obsolete = queue.enqueue(
++    10,
++    () => true,
++    () => current,
++    decode
++  )
++  await expect(
++    queue.enqueue(
++      1,
++      () => true,
++      () => true,
++      decode
++    )
++  ).rejects.toThrow("presentation_budget")
++  current = false
++  queue.discardObsolete()
++  await obsolete
++  const replacement = queue.enqueue(
++    10,
++    () => true,
++    () => true,
++    decode
++  )
++  tasks.shift()!()
++  await replacement
++  expect(decode).toHaveBeenCalledTimes(1)
++})
++
++it("drops all queued payloads when the view closes", async () => {
++  const tasks: (() => void)[] = []
++  const queue = new SessionPresentation(task => tasks.push(task))
++  const decode = vi.fn(async () => {})
++  const pending = queue.enqueue(
++    1,
++    () => true,
++    () => true,
++    decode
++  )
++  queue.close()
++  await pending
++  tasks.shift()!()
++  expect(decode).not.toHaveBeenCalled()
++})
+--- /dev/null
++++ b/frontend/app/src/SessionPresentation.ts
+@@ -0,0 +1,89 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++interface Work {
++  size: number
++  visible: () => boolean
++  current: () => boolean
++  run: () => Promise<void>
++  resolve: () => void
++  reject: (error: unknown) => void
++}
++
++/** Payload completion is a separate lane from state application. Only one
++ * decode/React commit runs per task, with finite retained bytes and jobs. */
++export class SessionPresentation {
++  private readonly queue: Work[] = []
++  private bytes = 0
++  private active = false
++  private closed = false
++
++  constructor(
++    private readonly schedule: (task: () => void) => void = task => {
++      const channel = new MessageChannel()
++      channel.port1.onmessage = (): void => {
++        channel.port1.close()
++        channel.port2.close()
++        task()
++      }
++      channel.port2.postMessage(0)
++    },
++    private readonly maxBytes = 32 * 1024 * 1024,
++    private readonly maxJobs = 16
++  ) {}
++
++  enqueue(
++    size: number,
++    visible: () => boolean,
++    current: () => boolean,
++    run: () => Promise<void>
++  ): Promise<void> {
++    this.discardObsolete()
++    if (this.closed || !current()) return Promise.resolve()
++    if (this.queue.length >= this.maxJobs || size > this.maxBytes - this.bytes)
++      return Promise.reject(new Error("presentation_budget"))
++    this.bytes += size
++    return new Promise((resolve, reject) => {
++      this.queue.push({ size, visible, current, run, resolve, reject })
++      this.pump()
++    })
++  }
++
++  discardObsolete(): void {
++    for (let index = this.queue.length - 1; index >= 0; index--) {
++      const work = this.queue[index]
++      if (this.closed || !work.current()) {
++        this.queue.splice(index, 1)
++        this.bytes -= work.size
++        work.resolve()
++      }
++    }
++  }
++
++  close(): void {
++    this.closed = true
++    this.discardObsolete()
++  }
++
++  private pump(): void {
++    this.discardObsolete()
++    if (this.active || !this.queue.length) return
++    this.active = true
++    this.schedule(() => {
++      this.discardObsolete()
++      this.queue.sort((a, b) => Number(b.visible()) - Number(a.visible()))
++      const work = this.queue.shift()
++      if (!work) {
++        this.active = false
++        this.pump()
++        return
++      }
++      void Promise.resolve()
++        .then(work.run)
++        .then(work.resolve, work.reject)
++        .finally(() => {
++          this.bytes -= work.size
++          this.active = false
++          this.pump()
++        })
++    })
++  }
++}
+--- /dev/null
++++ b/frontend/app/src/SessionView.ts
+@@ -0,0 +1,303 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++import { SessionViewport } from "./SessionViewport"
++import { SessionPresentation } from "./SessionPresentation"
++import { Block, Element, NewSession, Logo, blitnoi } from "@streamlit/protobuf"
++import { focusFirst, SessionRenderTree, type AppRoot } from "@streamlit/lib"
++import {
++  browserStorage,
++  integer,
++  SessionPayloads,
++  SessionHashWorker,
++  type PayloadLease,
++  type SessionState,
++  type AppliedSessionUpdate,
++  type PayloadScope,
++} from "@streamlit/connection"
++
++interface Callbacks {
++  commit: (root: AppRoot) => Promise<void>
++  newSession: (session: NewSession) => void
++  metadata: (metadata: blitnoi.session.v1.Metadata.$Properties) => void
++  finished: (status: number) => void
++  failed: (code: string) => void
++  scope: () => PayloadScope | undefined
++  clearForm: (formId: string) => void
++}
++
++/** Application boundary: protocol trees become stock immutable render nodes.
++ * Payload fetches are independent of state ACKs and always generation-checked.
++ */
++export class SessionView {
++  private readonly render = new SessionRenderTree()
++  private readonly presentation = new SessionPresentation()
++  private session?: NewSession
++  private run?: blitnoi.session.v1.RunStarted.$Properties
++  private model?: SessionState
++  private hasher?: SessionHashWorker
++  private payloads?: SessionPayloads
++  private readonly hydrated = new Map<string, string>()
++  private readonly waiting = new Set<string>()
++  private readonly fetching = new Map<
++    string,
++    { generation: string; lease: PayloadLease; size: number }
++  >()
++  private closed = false
++  private viewport?: SessionViewport
++
++  constructor(private readonly callbacks: Callbacks) {}
++
++  async update(
++    model: SessionState,
++    value: AppliedSessionUpdate | blitnoi.session.v1.Snapshot
++  ): Promise<void> {
++    this.model = model
++    const snapshot = !("changed" in value)
++    const operations = snapshot
++      ? (value.metadata ?? []).map(metadata => ({ metadata }))
++      : value.operations
++    if (snapshot) {
++      this.cancelPayloads()
++      this.render.setLogo(null)
++      this.run = value.run ?? undefined
++    } else
++      for (const operation of value.operations)
++        if (operation.runStarted) this.run = operation.runStarted
++    let started =
++      snapshot ||
++      operations.some(
++        operation => "runStarted" in operation && operation.runStarted
++      )
++    for (const operation of operations) {
++      const metadata = operation.metadata
++      if (!metadata) continue
++      if (metadata.kind === 4) {
++        this.session = NewSession.decode(metadata.data ?? new Uint8Array())
++        started = true
++      }
++    }
++    if (started && this.session && this.run) {
++      this.callbacks.newSession(
++        NewSession.create({
++          ...this.session,
++          scriptRunId: this.run.runId,
++          fragmentIdsThisRun: this.run.fragments ?? [],
++        })
++      )
++      this.render.setRun(this.session.mainScriptHash, this.run.runId ?? "")
++    }
++    for (const operation of operations)
++      if (operation.metadata && operation.metadata.kind !== 4)
++        this.metadata(operation.metadata)
++    const root = snapshot
++      ? this.render.snapshot(model)
++      : this.render.apply(model, value)
++    await this.callbacks.commit(root)
++    if (this.closed) return
++    if (!snapshot)
++      for (const operation of value.operations)
++        if (operation.runFinished)
++          this.callbacks.finished(operation.runFinished.status ?? 0)
++    const keys = snapshot
++      ? model.nodes.keys()
++      : [...value.changed, ...value.removed]
++    for (const key of keys) {
++      const node = model.nodes.get(key)
++      const pending = this.fetching.get(key)
++      if (
++        pending &&
++        (!node || pending.generation !== integer(node.generation).toString())
++      ) {
++        pending.lease.release()
++        this.fetching.delete(key)
++      }
++      const generation = node ? integer(node.generation).toString() : undefined
++      if (generation !== this.hydrated.get(key)) this.hydrated.delete(key)
++      if (node?.content?.payloads?.length && !this.hydrated.has(key))
++        this.waiting.add(key)
++      else this.waiting.delete(key)
++    }
++    this.presentation.discardObsolete()
++    this.pump()
++  }
++
++  async effect(effect: blitnoi.session.v1.Effect): Promise<void> {
++    const operation = effect.operation
++    if (operation?.metadata?.kind === 1003)
++      await browserStorage.receive(
++        new TextDecoder().decode(operation.metadata.data ?? new Uint8Array())
++      )
++    else if (operation?.metadata) this.metadata(operation.metadata)
++    else if (operation?.replace && this.model) {
++      const node = blitnoi.session.v1.Node.create(operation.replace)
++      const current = this.model.nodes.get(integer(node.key).toString())
++      if (
++        !current ||
++        integer(current.generation) !== integer(node.generation)
++      ) {
++        const element =
++          node.content?.kind === 0
++            ? Element.decode(node.content.data ?? new Uint8Array())
++            : undefined
++        if (element?.toast || element?.balloons || element?.snow) return
++        throw new Error("effect_target_removed")
++      }
++      if (node.content?.kind === 1) {
++        const block = Block.decode(node.content.data ?? new Uint8Array())
++        if (!block.form?.formId) throw new Error("invalid_form_effect")
++        if (block.blitnoiFormClear) this.callbacks.clearForm(block.form.formId)
++        if (block.blitnoiFormFocus)
++          await this.focus(
++            `[data-blitnoi-form="${CSS.escape(block.form.formId)}"]`,
++            true
++          )
++      } else {
++        const element = Element.decode(node.content?.data ?? new Uint8Array())
++        // Focus is handled after the normal tree has mounted; persisting the
++        // flag in a snapshot would repeat it on reload.
++        const focus = element.blitnoiFocus
++        element.blitnoiFocus = false
++        node.content!.data = Element.encode(element).finish()
++        const root = this.render.effect(this.model, node)
++        if (!root) throw new Error("effect_target_removed")
++        await this.callbacks.commit(root)
++        if (focus)
++          await this.focus(
++            `[data-blitnoi-path="${current.path.join("/")}"]`,
++            false
++          )
++      }
++    } else throw new Error("unsupported_effect")
++  }
++
++  private async focus(selector: string, invalidOnly: boolean): Promise<void> {
++    const deadline = performance.now() + 3000
++    while (!this.closed) {
++      const target = document.querySelector(selector)
++      if (target && focusFirst(target, invalidOnly)) return
++      if (performance.now() >= deadline)
++        throw new Error("effect_target_unavailable")
++      await new Promise<void>(resolve => setTimeout(resolve, 16))
++    }
++    throw new Error("effect_cancelled")
++  }
++
++  private metadata(metadata: blitnoi.session.v1.Metadata.$Properties): void {
++    if (metadata.kind === 22)
++      this.render.setLogo(
++        metadata.data?.length ? Logo.decode(metadata.data) : null
++      )
++    else this.callbacks.metadata(metadata)
++  }
++
++  private pump(): void {
++    const scope = this.callbacks.scope()
++    if (this.closed || !this.model || !scope) return
++    this.viewport ??= new SessionViewport(() => this.pump())
++    const waiting = [...this.waiting].sort(
++      (a, b) => Number(this.visible(b)) - Number(this.visible(a))
++    )
++    let retainedBytes = [...this.fetching.values()].reduce(
++      (sum, job) => sum + job.size,
++      0
++    )
++    for (const key of waiting) {
++      if (this.fetching.size >= 16) break
++      if (this.fetching.has(key)) {
++        this.waiting.delete(key)
++        continue
++      }
++      const node = this.model.nodes.get(key)
++      const reference = node?.content?.payloads?.[0]
++      if (!node || !reference) {
++        this.waiting.delete(key)
++        continue
++      }
++      const size = Number(integer(reference.size))
++      if (size <= 32 * 1024 * 1024 && size > 32 * 1024 * 1024 - retainedBytes)
++        continue
++      this.waiting.delete(key)
++      this.hasher ??= new SessionHashWorker()
++      this.payloads ??= new SessionPayloads(this.hasher.verify)
++      const generation = integer(node.generation).toString()
++      const epoch = scope.epoch
++      let lease: PayloadLease
++      try {
++        lease = this.payloads.acquire(scope, reference, this.visible(key))
++      } catch (error) {
++        void this.failedPayload(key, epoch, generation, error)
++        continue
++      }
++      retainedBytes += size
++      const job = { generation, lease, size }
++      this.fetching.set(key, job)
++      void lease.bytes
++        .then(bytes =>
++          this.presentation.enqueue(
++            bytes.byteLength,
++            () => this.visible(key),
++            () =>
++              !this.closed &&
++              this.fetching.get(key) === job &&
++              this.model?.revision.epoch === epoch &&
++              integer(this.model?.nodes.get(key)?.generation).toString() ===
++                generation,
++            async () => {
++              if (!this.model) return
++              const root = this.render.hydrate(
++                this.model,
++                key,
++                epoch,
++                generation,
++                bytes
++              )
++              if (root) {
++                this.hydrated.set(key, generation)
++                await this.callbacks.commit(root)
++              }
++            }
++          )
++        )
++        .catch(async (error: unknown): Promise<void> => {
++          if (!this.closed && this.fetching.get(key) === job)
++            await this.failedPayload(key, epoch, generation, error)
++        })
++        .finally(() => {
++          lease.release()
++          if (this.fetching.get(key) === job) this.fetching.delete(key)
++          this.pump()
++        })
++    }
++  }
++
++  private visible(key: string): boolean {
++    const node = this.model?.nodes.get(key)
++    if (!node) return false
++    return this.viewport?.contains(node.path) ?? false
++  }
++
++  private async failedPayload(
++    key: string,
++    epoch: string,
++    generation: string,
++    _error: unknown
++  ): Promise<void> {
++    if (!this.model || this.closed) return
++    const root = this.render.failed(this.model, key, epoch, generation)
++    if (root) await this.callbacks.commit(root)
++  }
++
++  private cancelPayloads(): void {
++    for (const pending of this.fetching.values()) pending.lease.release()
++    this.hydrated.clear()
++    this.fetching.clear()
++    this.waiting.clear()
++    this.payloads?.cancelAll()
++  }
++  close(): void {
++    this.closed = true
++    this.presentation.close()
++    this.viewport?.close()
++    this.cancelPayloads()
++    this.hasher?.close()
++  }
++}
+--- /dev/null
++++ b/frontend/app/src/SessionViewport.test.ts
+@@ -0,0 +1,41 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++import { SessionViewport } from "./SessionViewport"
++
++it("keeps a path visible while any of its transient/anchor containers intersects", async () => {
++  let observe!: IntersectionObserverCallback
++  vi.stubGlobal(
++    "IntersectionObserver",
++    class {
++      constructor(callback: IntersectionObserverCallback) {
++        observe = callback
++      }
++      observe(): void {}
++      unobserve(): void {}
++      disconnect(): void {}
++    }
++  )
++  document.body.innerHTML =
++    '<div data-blitnoi-path="0/20"></div><div data-blitnoi-path="0/20"></div>'
++  const [anchor, transient] = Array.from(document.body.children)
++  const viewport = new SessionViewport(vi.fn())
++  const intersection = (
++    target: globalThis.Element,
++    isIntersecting: boolean
++  ): void =>
++    observe(
++      [{ target, isIntersecting } as IntersectionObserverEntry],
++      {} as IntersectionObserver
++    )
++  intersection(anchor, true)
++  intersection(transient, true)
++  intersection(transient, false)
++  expect(viewport.contains([0, 20])).toBe(true)
++  anchor.remove()
++  await Promise.resolve()
++  expect(viewport.contains([0, 20])).toBe(false)
++  intersection(transient, true)
++  expect(viewport.contains([0, 20])).toBe(true)
++  viewport.close()
++  document.body.innerHTML = ""
++  vi.unstubAllGlobals()
++})
+--- /dev/null
++++ b/frontend/app/src/SessionViewport.ts
+@@ -0,0 +1,99 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++/** Observe layout asynchronously, without synchronous rectangle reads during
++ * payload scheduling. Only newly mounted containers need registration. */
++export class SessionViewport {
++  private readonly visible = new Map<string, number>()
++  private readonly intersecting = new Set<globalThis.Element>()
++  private readonly paths = new Map<globalThis.Element, string>()
++  private readonly counts = new Map<string, number>()
++  private readonly observer?: IntersectionObserver
++  private readonly mutations?: MutationObserver
++
++  constructor(changed: () => void) {
++    if (typeof IntersectionObserver === "undefined") return
++    this.observer = new IntersectionObserver(entries => {
++      for (const entry of entries) {
++        const path = this.paths.get(entry.target)
++        if (path === undefined) continue
++        if (entry.isIntersecting && !this.intersecting.has(entry.target)) {
++          this.intersecting.add(entry.target)
++          this.visible.set(path, (this.visible.get(path) ?? 0) + 1)
++        } else if (!entry.isIntersecting) this.hide(entry.target, path)
++      }
++      changed()
++    })
++    this.mutations = new MutationObserver(records => {
++      for (const record of records) {
++        for (const node of record.removedNodes) this.visit(node, false)
++        for (const node of record.addedNodes) this.visit(node, true)
++        if (record.type === "attributes") {
++          this.unwatch(record.target as globalThis.Element)
++          this.watch(record.target as globalThis.Element)
++        }
++      }
++    })
++    this.mutations.observe(document.body, {
++      childList: true,
++      subtree: true,
++      attributes: true,
++      attributeFilter: ["data-blitnoi-path"],
++    })
++    this.visit(document.body, true)
++  }
++
++  contains(path: number[]): boolean {
++    const key = path.join("/")
++    return (
++      this.visible.has(key) ||
++      (!this.counts.has(key) && path[0] === 0 && path[1] < 10)
++    )
++  }
++
++  close(): void {
++    this.observer?.disconnect()
++    this.mutations?.disconnect()
++    this.paths.clear()
++    this.counts.clear()
++    this.visible.clear()
++    this.intersecting.clear()
++  }
++
++  private visit(node: Node, added: boolean): void {
++    if (!(node instanceof globalThis.Element)) return
++    if (added) this.watch(node)
++    else this.unwatch(node)
++    for (const child of node.querySelectorAll("[data-blitnoi-path]")) {
++      if (added) this.watch(child)
++      else this.unwatch(child)
++    }
++  }
++
++  private watch(element: globalThis.Element): void {
++    const path = element.getAttribute("data-blitnoi-path")
++    if (path === null || this.paths.has(element)) return
++    this.paths.set(element, path)
++    this.counts.set(path, (this.counts.get(path) ?? 0) + 1)
++    this.observer?.observe(element)
++  }
++
++  private hide(element: globalThis.Element, path: string): void {
++    if (!this.intersecting.delete(element)) return
++    const count = (this.visible.get(path) ?? 1) - 1
++    if (count) this.visible.set(path, count)
++    else this.visible.delete(path)
++  }
++
++  private unwatch(element: globalThis.Element): void {
++    const path = this.paths.get(element)
++    if (path === undefined) return
++    this.hide(element, path)
++    this.paths.delete(element)
++    this.observer?.unobserve(element)
++    const count = (this.counts.get(path) ?? 1) - 1
++    if (count) this.counts.set(path, count)
++    else {
++      this.counts.delete(path)
++      this.visible.delete(path)
++    }
++  }
++}
+--- a/frontend/connection/package.json
++++ b/frontend/connection/package.json
+@@ -30,6 +30,7 @@
+     "typesync:ci": "typesync --dry=fail"
+   },
+   "dependencies": {
++    "@noble/hashes": "2.0.1",
+     "@streamlit/protobuf": "workspace:^",
+     "@streamlit/utils": "workspace:^",
+     "axios": "^1.21.1",
+--- a/frontend/connection/src/ConnectionManager.ts
++++ b/frontend/connection/src/ConnectionManager.ts
+@@ -18,6 +18,7 @@ import { getLogger } from "loglevel"
+ 
+ import type { BackMsg } from "@streamlit/protobuf"
+ 
++import type { SessionCallbacks, SessionTransport } from "./SessionTransport"
+ import { ConnectionState } from "./ConnectionState"
+ import { MAX_RETRIES_BEFORE_CLIENT_ERROR } from "./constants"
+ import { establishStaticConnection } from "./StaticConnection"
+@@ -33,6 +34,9 @@ import { WebsocketConnection } from "./WebsocketConnection"
+ const LOG = getLogger("ConnectionManager")
+ 
+ interface Props {
++  sessionCallbacks?: SessionCallbacks
++  sessionEnabled?: () => boolean
++
+   /** The app's SessionInfo instance */
+   getLastSessionId: () => string | undefined
+ 
+@@ -127,6 +131,10 @@ export class ConnectionManager {
+     return undefined
+   }
+ 
++  get session(): SessionTransport | undefined {
++    return this.websocketConnection?.session
++  }
++
+   public sendMessage(obj: BackMsg): void {
+     if (
+       this.websocketConnection instanceof WebsocketConnection &&
+@@ -190,7 +198,13 @@ export class ConnectionManager {
+         this.setConnectionState,
+         this.props.onMessage,
+         this.props.onConnectionError,
+-        this.props.endpoints
++        this.props.endpoints,
++        this.props.sessionCallbacks
++      ).catch(error =>
++        this.props.onConnectionError({
++          message:
++            error instanceof Error ? error.message : "Unable to load snapshot",
++        })
+       )
+       // Static apps are not connected to server, so saving the
+       // connection is unnecessary.
+@@ -319,8 +333,11 @@ export class ConnectionManager {
+ 
+   private connectToRunningServer(): WebsocketConnection {
+     const baseUriPartsList = getPossibleBaseUris()
+-    const enableBypass = isHostConfigBypassEnabled()
++    const enableBypass =
++      isHostConfigBypassEnabled() && !this.props.sessionCallbacks
+     return new WebsocketConnection({
++      sessionCallbacks: this.props.sessionCallbacks,
++      sessionEnabled: this.props.sessionEnabled,
+       getLastSessionId: this.props.getLastSessionId,
+       endpoints: this.props.endpoints,
+       baseUriPartsList,
+--- /dev/null
++++ b/frontend/connection/src/SessionExport.test.ts
+@@ -0,0 +1,136 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++import { blitnoi, Element } from "@streamlit/protobuf"
++import {
++  dispatchAppForwardMessages,
++  getProtoResponse,
++} from "./StaticConnection"
++import type { SessionCallbacks } from "./SessionTransport"
++
++const protocol = blitnoi.session.v1
++beforeEach(() => {
++  document.head.innerHTML = '<meta name="blitnoi-snapshot-format" content="1">'
++})
++afterEach(() => {
++  document.head.innerHTML = ""
++  vi.unstubAllGlobals()
++})
++
++it("installs exports through the same state callback as live snapshots", async () => {
++  const snapshot = protocol.Snapshot.create({
++    protocolVersion: 1,
++    revision: { epoch: "export", version: 1 },
++    nodes: [
++      {
++        key: 1,
++        path: [0, 0],
++        generation: 1,
++        content: {
++          kind: 0,
++          data: Element.encode({ markdown: { body: "Offline" } }).finish(),
++        },
++      },
++    ],
++  })
++  vi.stubGlobal(
++    "fetch",
++    vi.fn(
++      async () =>
++        new Response(
++          new Uint8Array(protocol.Snapshot.encode(snapshot).finish())
++        )
++    )
++  )
++  const callbacks = {
++    state: vi.fn(async () => {}),
++  } as unknown as SessionCallbacks
++  const legacy = vi.fn()
++  await dispatchAppForwardMessages(
++    "data",
++    "https://app.example",
++    legacy,
++    vi.fn(),
++    callbacks
++  )
++  expect(legacy).not.toHaveBeenCalled()
++  expect(callbacks.state).toHaveBeenCalledOnce()
++  const [state, installed] = vi.mocked(callbacks.state).mock.calls[0]
++  expect(state.nodes.size).toBe(1)
++  if ("changed" in installed) throw new Error("expected_snapshot")
++  expect(protocol.Snapshot.encode(installed).finish()).toEqual(
++    protocol.Snapshot.encode(snapshot).finish()
++  )
++})
++
++it.each([
++  { effects: [{ seq: 1 }] },
++  { outcomes: [{ seq: 1 }] },
++  { runtimeReady: true },
++  {
++    nodes: [{ content: { payloads: [{ url: "_blitnoi/blob/private/hash" }] } }],
++  },
++])("refuses live session artifacts in an export: %j", async fields => {
++  vi.stubGlobal(
++    "fetch",
++    vi.fn(
++      async () =>
++        new Response(
++          new Uint8Array(
++            protocol.Snapshot.encode({
++              protocolVersion: 1,
++              revision: { epoch: "export" },
++              ...fields,
++            }).finish()
++          )
++        )
++    )
++  )
++  const callbacks = {
++    state: vi.fn(async () => {}),
++  } as unknown as SessionCallbacks
++  await expect(
++    dispatchAppForwardMessages(
++      "data",
++      "https://app.example",
++      vi.fn(),
++      vi.fn(),
++      callbacks
++    )
++  ).rejects.toThrow("unsafe_export_snapshot")
++  expect(callbacks.state).not.toHaveBeenCalled()
++})
++
++it("rejects an oversized response before reading it", async () => {
++  const cancel = vi.fn()
++  const body = new ReadableStream<Uint8Array>({ cancel })
++  const response = new Response(body, {
++    headers: { "content-length": String(32 * 1024 * 1024 + 1) },
++  })
++  vi.stubGlobal(
++    "fetch",
++    vi.fn(async () => response)
++  )
++  await expect(
++    getProtoResponse("data", "https://app.example")
++  ).rejects.toThrow("export_snapshot_too_large")
++  expect(body.locked).toBe(false)
++  expect(cancel).toHaveBeenCalledOnce()
++})
++
++it("bounds responses without content-length and cancels the stream", async () => {
++  const cancel = vi.fn()
++  const body = new ReadableStream<Uint8Array>({
++    start(controller) {
++      controller.enqueue(new Uint8Array(32 * 1024 * 1024))
++      controller.enqueue(new Uint8Array(1))
++    },
++    cancel,
++  })
++  vi.stubGlobal(
++    "fetch",
++    vi.fn(async () => new Response(body))
++  )
++  await expect(
++    getProtoResponse("data", "https://app.example")
++  ).rejects.toThrow("export_snapshot_too_large")
++  expect(cancel).toHaveBeenCalledOnce()
++})
+--- /dev/null
++++ b/frontend/connection/src/SessionHash.worker.ts
+@@ -0,0 +1,14 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++import { blake3 } from "@noble/hashes/blake3.js"
++import { bytesToHex } from "@noble/hashes/utils.js"
++
++self.onmessage = (
++  event: MessageEvent<{ id: number; bytes: Uint8Array }>
++): void => {
++  const { id, bytes } = event.data
++  const hash = bytesToHex(blake3(bytes))
++  self.postMessage(
++    { id, bytes, hash },
++    { transfer: [bytes.buffer as ArrayBuffer] }
++  )
++}
+--- /dev/null
++++ b/frontend/connection/src/SessionPayloads.retry.test.ts
+@@ -0,0 +1,93 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++import { SessionPayloads, type PayloadScope } from "./SessionPayloads"
++import { contentHash } from "./SessionState"
++
++const bytes = new Uint8Array([1, 2, 3])
++const hash = contentHash(bytes)
++const reference = {
++  hash,
++  size: 3,
++  url: `_blitnoi/blob/epoch/${hash}`,
++  contentType: "application/x-protobuf",
++}
++const scope: PayloadScope = {
++  baseURL: "https://app.example/",
++  session: "s",
++  ticket: "t",
++  tab: "tab",
++  epoch: "epoch",
++  authorizationVersion: "v1",
++}
++const verify = async (
++  data: Uint8Array
++): Promise<{ bytes: Uint8Array; hash: string }> => ({
++  bytes: data,
++  hash: contentHash(data),
++})
++const response = (): Response =>
++  new Response(bytes, {
++    headers: { "Content-Type": "application/x-protobuf" },
++  })
++
++afterEach(() => vi.useRealTimers())
++
++it("retries network failures twice with backoff and remembers exhaustion", async () => {
++  vi.useFakeTimers()
++  const fetcher = vi
++    .fn<typeof fetch>()
++    .mockRejectedValue(new TypeError("network"))
++  const resolver = new SessionPayloads(verify, fetcher)
++  const lease = resolver.acquire(scope, reference, true)
++  const result = expect(lease.bytes).rejects.toThrow("network")
++  await vi.advanceTimersByTimeAsync(250)
++  expect(fetcher).toHaveBeenCalledTimes(2)
++  await vi.advanceTimersByTimeAsync(1000)
++  await result
++  expect(fetcher).toHaveBeenCalledTimes(3)
++  expect(() => resolver.acquire(scope, reference, true)).toThrow("network")
++  lease.release()
++  await vi.advanceTimersByTimeAsync(30_000)
++  fetcher.mockImplementation(async () => response())
++  const retried = resolver.acquire(scope, reference, true)
++  await vi.advanceTimersByTimeAsync(0)
++  expect(Array.from(await retried.bytes)).toEqual([1, 2, 3])
++  retried.release()
++})
++
++it("never retries denied content until its authorization context changes", async () => {
++  const fetcher = vi
++    .fn<typeof fetch>()
++    .mockResolvedValue(new Response(null, { status: 404 }))
++  const resolver = new SessionPayloads(verify, fetcher)
++  const lease = resolver.acquire(scope, reference, true)
++  await expect(lease.bytes).rejects.toThrow("payload_unavailable")
++  lease.release()
++  expect(fetcher).toHaveBeenCalledTimes(1)
++  expect(() => resolver.acquire(scope, reference, true)).toThrow(
++    "payload_unavailable"
++  )
++  fetcher.mockImplementation(async () => response())
++  const changed = resolver.acquire(
++    { ...scope, authorizationVersion: "v2" },
++    reference,
++    true
++  )
++  await changed.bytes
++  changed.release()
++  expect(fetcher).toHaveBeenCalledTimes(2)
++})
++
++it("cancels a backoff without starting another request", async () => {
++  vi.useFakeTimers()
++  const fetcher = vi
++    .fn<typeof fetch>()
++    .mockRejectedValue(new TypeError("network"))
++  const resolver = new SessionPayloads(verify, fetcher)
++  const lease = resolver.acquire(scope, reference, true)
++  const result = expect(lease.bytes).rejects.toThrow("cancelled")
++  await vi.advanceTimersByTimeAsync(0)
++  lease.release()
++  await result
++  await vi.advanceTimersByTimeAsync(2000)
++  expect(fetcher).toHaveBeenCalledTimes(1)
++})
+--- /dev/null
++++ b/frontend/connection/src/SessionPayloads.test.ts
+@@ -0,0 +1,158 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++import { SessionPayloads, type PayloadScope } from "./SessionPayloads"
++import { contentHash } from "./SessionState"
++
++const bytes = new TextEncoder().encode("private content")
++const hash = contentHash(bytes)
++const reference = {
++  hash,
++  size: bytes.length,
++  url: `_blitnoi/blob/epoch/${hash}`,
++  contentType: "application/x-protobuf",
++}
++const scope: PayloadScope = {
++  baseURL: "https://app.example/",
++  session: "session",
++  ticket: "secret",
++  tab: "tab",
++  epoch: "epoch",
++  authorizationVersion: "viewer/roles-v1",
++}
++const verify = async (
++  data: Uint8Array
++): Promise<{ bytes: Uint8Array; hash: string }> => ({
++  bytes: data,
++  hash: contentHash(data),
++})
++
++it("deduplicates in-flight work but revalidates a later private reuse", async () => {
++  const fetcher = vi
++    .fn<typeof fetch>()
++    .mockImplementation(
++      async () =>
++        new Response(bytes, {
++          headers: { "Content-Type": "application/x-protobuf" },
++        })
++    )
++  const resolver = new SessionPayloads(verify, fetcher)
++  const first = resolver.acquire(scope, reference, true)
++  const shared = resolver.acquire(scope, reference, true)
++  expect(shared.bytes).toBe(first.bytes)
++  expect(Array.from(await first.bytes)).toEqual(Array.from(bytes))
++  expect(fetcher).toHaveBeenCalledTimes(1)
++  expect(fetcher.mock.calls[0][1]).toMatchObject({
++    cache: "default",
++    credentials: "same-origin",
++    headers: { "X-Blitnoi-Ticket": "secret" },
++  })
++  first.release()
++  shared.release()
++  const later = resolver.acquire(scope, reference, true)
++  await later.bytes
++  later.release()
++  expect(fetcher).toHaveBeenCalledTimes(2)
++})
++
++it("never shares a fetch across authorization scopes or sessions", async () => {
++  const fetcher = vi
++    .fn<typeof fetch>()
++    .mockImplementation(
++      async () =>
++        new Response(bytes, {
++          headers: { "Content-Type": "application/x-protobuf" },
++        })
++    )
++  const resolver = new SessionPayloads(verify, fetcher)
++  const leases = [
++    resolver.acquire(scope, reference, true),
++    resolver.acquire(
++      { ...scope, authorizationVersion: "roles-v2" },
++      reference,
++      true
++    ),
++    resolver.acquire({ ...scope, session: "another" }, reference, true),
++    resolver.acquire(
++      { ...scope, epoch: "recovered" },
++      { ...reference, url: `_blitnoi/blob/recovered/${hash}` },
++      true
++    ),
++  ]
++  await Promise.all(leases.map(lease => lease.bytes))
++  for (const lease of leases) lease.release()
++  expect(fetcher).toHaveBeenCalledTimes(4)
++})
++
++it("rejects cross-origin URLs before sending a credential", () => {
++  const fetcher = vi.fn<typeof fetch>()
++  const resolver = new SessionPayloads(verify, fetcher)
++  expect(() =>
++    resolver.acquire(
++      scope,
++      {
++        ...reference,
++        url: `https://elsewhere.example/_blitnoi/blob/epoch/${hash}`,
++      },
++      true
++    )
++  ).toThrow("invalid_payload_url")
++  expect(fetcher).not.toHaveBeenCalled()
++})
++
++it("bounds queued jobs and prioritizes visible work", async () => {
++  const fetcher = vi
++    .fn<typeof fetch>()
++    .mockImplementation(
++      async () =>
++        new Response(bytes, {
++          headers: { "Content-Type": "application/x-protobuf" },
++        })
++    )
++  const resolver = new SessionPayloads(verify, fetcher, 1, 1024, 2)
++  const hidden = resolver.acquire(
++    { ...scope, session: "hidden" },
++    reference,
++    false
++  )
++  const visible = resolver.acquire(
++    { ...scope, session: "visible" },
++    reference,
++    true
++  )
++  expect(() =>
++    resolver.acquire({ ...scope, session: "overflow" }, reference, true)
++  ).toThrow("resource_exhausted")
++  await Promise.all([hidden.bytes, visible.bytes])
++  expect(fetcher.mock.calls[0][1]?.headers).toMatchObject({
++    "X-Blitnoi-Session": "visible",
++  })
++  hidden.release()
++  visible.release()
++})
++
++it("rejects excess and corrupt bytes without admitting them to a page", async () => {
++  const fetcher = vi
++    .fn<typeof fetch>()
++    .mockImplementation(
++      async () =>
++        new Response(new Uint8Array(bytes.length + 1), {
++          headers: { "Content-Type": "application/x-protobuf" },
++        })
++    )
++  const resolver = new SessionPayloads(verify, fetcher)
++  const oversized = resolver.acquire(scope, reference, true)
++  await expect(oversized.bytes).rejects.toThrow("payload_size")
++  oversized.release()
++  fetcher.mockImplementation(
++    async () =>
++      new Response(new Uint8Array(bytes.length), {
++        headers: { "Content-Type": "application/x-protobuf" },
++      })
++  )
++  const corrupt = new SessionPayloads(verify, fetcher).acquire(
++    scope,
++    reference,
++    true
++  )
++  await expect(corrupt.bytes).rejects.toThrow("payload_integrity")
++  corrupt.release()
++})
+--- /dev/null
++++ b/frontend/connection/src/SessionPayloads.ts
+@@ -0,0 +1,340 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++import type { blitnoi } from "@streamlit/protobuf"
++import { integer } from "./SessionState"
++
++type Reference = blitnoi.session.v1.PayloadReference.$Properties
++export interface PayloadScope {
++  baseURL: string
++  session: string
++  ticket: string
++  tab: string
++  epoch: string
++  authorizationVersion: string
++}
++interface Job {
++  reference: Reference
++  scope: PayloadScope
++  visible: boolean
++  controller: AbortController
++  resolve: (bytes: Uint8Array) => void
++  reject: (error: Error) => void
++  promise: Promise<Uint8Array>
++  users: number
++  size: number
++  key: string
++}
++export interface PayloadLease {
++  bytes: Promise<Uint8Array>
++  release: () => void
++}
++export type VerifyPayload = (
++  bytes: Uint8Array
++) => Promise<{ bytes: Uint8Array; hash: string }>
++
++/** Full scope keys prevent even an in-flight request from crossing viewers,
++ * sessions, tenants, authorization revisions or page epochs. Completed private
++ * responses are revalidated through HTTP, never served from a hash-only map.
++ */
++export class SessionPayloads {
++  private readonly jobs = new Map<string, Job>()
++  private readonly queued: Job[] = []
++  private readonly failures = new Map<
++    string,
++    { error: Error; until: number }
++  >()
++  private active = 0
++  private activeBytes = 0
++
++  constructor(
++    private readonly verify: VerifyPayload,
++    private readonly fetcher: typeof fetch = globalThis.fetch.bind(globalThis),
++    private readonly concurrency = 4,
++    private readonly maxBytes = 32 * 1024 * 1024,
++    private readonly maxJobs = 128
++  ) {}
++
++  acquire(
++    scope: PayloadScope,
++    reference: Reference,
++    visible: boolean
++  ): PayloadLease {
++    const size = integer(reference.size)
++    if (
++      size === 0n ||
++      size > BigInt(this.maxBytes) ||
++      !/^[a-f0-9]{64}$/.test(reference.hash ?? "") ||
++      reference.fieldPath?.length ||
++      reference.contentType !== "application/x-protobuf"
++    ) {
++      throw new Error("invalid_payload")
++    }
++    const url = new URL(reference.url ?? "", scope.baseURL)
++    const expected = new URL(
++      `_blitnoi/blob/${encodeURIComponent(scope.epoch)}/${reference.hash}`,
++      scope.baseURL
++    )
++    if (url.href !== expected.href) {
++      throw new Error("invalid_payload_url")
++    }
++    const key = JSON.stringify([
++      scope.baseURL,
++      scope.authorizationVersion,
++      scope.session,
++      scope.ticket,
++      scope.tab,
++      scope.epoch,
++      reference.hash,
++    ])
++    const failed = this.failures.get(key)
++    if (failed && failed.until > Date.now()) throw failed.error
++    this.failures.delete(key)
++    let job = this.jobs.get(key)
++    if (!job || job.controller.signal.aborted) {
++      if (this.queued.length + this.active >= this.maxJobs)
++        throw new Error("resource_exhausted")
++      let resolve!: Job["resolve"]
++      let reject!: Job["reject"]
++      const promise = new Promise<Uint8Array>((ok, fail) => {
++        resolve = ok
++        reject = fail
++      })
++      job = {
++        key,
++        reference: { ...reference, url: url.href },
++        scope: { ...scope },
++        visible,
++        controller: new AbortController(),
++        resolve,
++        reject,
++        promise,
++        users: 0,
++        size: Number(size),
++      }
++      this.jobs.set(key, job)
++      this.queued.push(job)
++      // Deferred pumping lets this frame enqueue its visible work before its
++      // offscreen work takes all slots. No fixed debounce delays a lone job.
++      queueMicrotask(() => this.pump())
++    }
++    job.visible ||= visible
++    job.users += 1
++    let released = false
++    const retained = job
++    return {
++      bytes: retained.promise,
++      release: (): void => {
++        if (released) return
++        released = true
++        retained.users -= 1
++        if (retained.users === 0) retained.controller.abort()
++      },
++    }
++  }
++
++  cancelAll(): void {
++    for (const job of this.jobs.values()) job.controller.abort()
++    this.pump()
++  }
++
++  private pump(): void {
++    this.queued.sort((a, b) => Number(b.visible) - Number(a.visible))
++    for (let index = 0; index < this.queued.length;) {
++      const job = this.queued[index]
++      if (job.controller.signal.aborted) {
++        this.queued.splice(index, 1)
++        this.finish(job, new Error("cancelled"))
++      } else if (
++        this.active < this.concurrency &&
++        job.size <= this.maxBytes - this.activeBytes
++      ) {
++        this.queued.splice(index, 1)
++        this.active += 1
++        this.activeBytes += job.size
++        void this.download(job)
++      } else index += 1
++    }
++  }
++
++  private async download(job: Job): Promise<void> {
++    const timeout = setTimeout(() => job.controller.abort(), 30_000)
++    try {
++      for (let attempt = 0; ; attempt++) {
++        try {
++          job.resolve(await this.attempt(job))
++          this.finish(job)
++          return
++        } catch (error) {
++          const failure =
++            error instanceof Error ? error : new Error("payload_network")
++          const retryable =
++            failure instanceof TypeError ||
++            failure.name === "TimeoutError" ||
++            failure.message === "payload_network"
++          if (job.controller.signal.aborted) throw new Error("cancelled")
++          if (!retryable || attempt >= 2) throw failure
++          await new Promise<void>((resolve, reject) => {
++            const abort = (): void => {
++              clearTimeout(timer)
++              reject(new Error("cancelled"))
++            }
++            const timer = setTimeout(
++              () => {
++                job.controller.signal.removeEventListener("abort", abort)
++                resolve()
++              },
++              250 * 4 ** attempt
++            )
++            job.controller.signal.addEventListener("abort", abort, {
++              once: true,
++            })
++          })
++        }
++      }
++    } catch (error) {
++      const failure =
++        error instanceof Error ? error : new Error("payload_failed")
++      if (!job.controller.signal.aborted) {
++        if (this.failures.size >= this.maxJobs)
++          this.failures.delete(this.failures.keys().next().value!)
++        this.failures.set(job.key, {
++          error: failure,
++          until:
++            failure.message === "payload_unavailable"
++              ? Infinity
++              : Date.now() + 30_000,
++        })
++      }
++      this.finish(job, failure)
++    } finally {
++      clearTimeout(timeout)
++      this.active -= 1
++      this.activeBytes -= job.size
++      this.pump()
++    }
++  }
++
++  private async attempt(job: Job): Promise<Uint8Array> {
++    const response = await this.fetcher(job.reference.url!, {
++      credentials: "same-origin",
++      redirect: "error",
++      cache: "default",
++      signal: AbortSignal.any([
++        job.controller.signal,
++        AbortSignal.timeout(10_000),
++      ]),
++      headers: {
++        "X-Blitnoi-Session": job.scope.session,
++        "X-Blitnoi-Ticket": job.scope.ticket,
++        "X-Blitnoi-Tab": job.scope.tab,
++      },
++    })
++    if (!response.ok || !response.body)
++      throw new Error(
++        response.status === 429 || response.status >= 500
++          ? "payload_network"
++          : "payload_unavailable"
++      )
++    if (
++      response.headers.get("content-type")?.split(";", 1)[0].trim() !==
++      job.reference.contentType
++    )
++      throw new Error("payload_type")
++    const length = response.headers.get("content-length")
++    if (length !== null && Number(length) !== job.size)
++      throw new Error("payload_size")
++    const reader = response.body.getReader()
++    const buffer = new Uint8Array(job.size)
++    let offset = 0
++    try {
++      while (true) {
++        const chunk = await reader.read()
++        if (chunk.done) break
++        if (chunk.value.length > buffer.length - offset)
++          throw new Error("payload_size")
++        buffer.set(chunk.value, offset)
++        offset += chunk.value.length
++      }
++    } finally {
++      await reader.cancel()
++    }
++    if (offset !== buffer.length) throw new Error("payload_size")
++    const checked = await this.verify(buffer)
++    if (job.controller.signal.aborted) throw new Error("cancelled")
++    if (checked.hash !== job.reference.hash)
++      throw new Error("payload_integrity")
++    return checked.bytes
++  }
++
++  private finish(job: Job, error?: Error): void {
++    for (const [key, candidate] of this.jobs) {
++      if (candidate === job) {
++        this.jobs.delete(key)
++        break
++      }
++    }
++    if (error) job.reject(error)
++  }
++}
++
++/** Hash large buffers off the UI thread, transferring ownership both ways. */
++export class SessionHashWorker {
++  private readonly worker: Worker
++  private nextId = 0
++  private closed = false
++  private readonly pending = new Map<
++    number,
++    {
++      timer: ReturnType<typeof setTimeout>
++      resolve: (value: { bytes: Uint8Array; hash: string }) => void
++      reject: (error: Error) => void
++    }
++  >()
++
++  constructor() {
++    this.worker = new Worker(
++      new URL("./SessionHash.worker.ts", import.meta.url),
++      { type: "module" }
++    )
++    this.worker.onmessage = (
++      event: MessageEvent<{ id: number; bytes: Uint8Array; hash: string }>
++    ): void => {
++      const job = this.pending.get(event.data.id)
++      if (!job) return
++      this.pending.delete(event.data.id)
++      clearTimeout(job.timer)
++      job.resolve(event.data)
++    }
++    this.worker.onerror = (): void => this.close()
++  }
++
++  verify = (
++    bytes: Uint8Array
++  ): Promise<{ bytes: Uint8Array; hash: string }> => {
++    if (this.closed)
++      return Promise.reject(new Error("hash_worker_unavailable"))
++    if (this.pending.size >= 5)
++      return Promise.reject(new Error("resource_exhausted"))
++    const id = ++this.nextId
++    return new Promise((resolve, reject) => {
++      const timer = setTimeout(() => this.close(), 30_000)
++      this.pending.set(id, { timer, resolve, reject })
++      try {
++        this.worker.postMessage({ id, bytes }, [bytes.buffer as ArrayBuffer])
++      } catch {
++        clearTimeout(timer)
++        this.pending.delete(id)
++        reject(new Error("hash_worker_unavailable"))
++      }
++    })
++  }
++
++  close(): void {
++    this.closed = true
++    this.worker.terminate()
++    for (const job of this.pending.values()) {
++      clearTimeout(job.timer)
++      job.reject(new Error("hash_worker_unavailable"))
++    }
++    this.pending.clear()
++  }
++}
+--- /dev/null
++++ b/frontend/connection/src/SessionState.test.ts
+@@ -0,0 +1,210 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++import { blitnoi } from "@streamlit/protobuf"
++import {
++  SessionState,
++  SnapshotStaging,
++  contentHash,
++  integer,
++} from "./SessionState"
++
++const protocol = blitnoi.session.v1
++const revision = (
++  version: number
++): blitnoi.session.v1.Revision.$Properties => ({ epoch: "epoch", version })
++const element = (
++  key: number,
++  path: number[]
++): blitnoi.session.v1.Node.$Properties => ({
++  key,
++  path,
++  generation: 1,
++  runId: "first",
++  content: {
++    kind: protocol.Content.Kind.ELEMENT,
++    data: new Uint8Array([1, 2, 3]),
++    hash: "hash",
++  },
++})
++
++function state(): SessionState {
++  const state = new SessionState()
++  state.replaceSnapshot({
++    protocolVersion: 1,
++    revision: revision(1),
++    nodes: [element(1, [0, 0])],
++  })
++  return state
++}
++
++describe("session state", () => {
++  it("keeps payload identity while renewing run identity", () => {
++    const model = state()
++    const payload = model.nodes.get("1")?.content
++    model.apply({
++      baseVersion: 1,
++      revision: revision(2),
++      operations: [{ keep: { keys: [1], runId: "second" } }],
++    })
++    expect(model.nodes.get("1")?.content).toBe(payload)
++    expect(model.nodes.get("1")?.runId).toBe("second")
++  })
++
++  it("rejects a wrong base without changing the displayed revision", () => {
++    const model = state()
++    expect(() =>
++      model.apply({
++        baseVersion: 0,
++        revision: revision(3),
++        operations: [{ remove: { keys: [1] } }],
++      })
++    ).toThrow("wrong_base")
++    expect(integer(model.revision.version)).toBe(1n)
++    expect(model.nodes.size).toBe(1)
++  })
++
++  it("rolls back every touched node if a later operation is invalid", () => {
++    const model = state()
++    const first = model.nodes.get("1")
++    expect(() =>
++      model.apply({
++        baseVersion: 1,
++        revision: revision(2),
++        operations: [
++          { replace: element(1, [0, 0]) },
++          { insert: element(2, [0, 1]) },
++          { keep: { keys: [999], runId: "invalid" } },
++        ],
++      })
++    ).toThrow("unknown_node")
++    expect(model.nodes.get("1")).toBe(first)
++    expect(model.nodes.size).toBe(1)
++    expect(integer(model.revision.version)).toBe(1n)
++  })
++
++  it("bounds compact ranges before expanding them", () => {
++    const model = state()
++    expect(() =>
++      model.apply({
++        baseVersion: 1,
++        revision: revision(2),
++        operations: [{ keep: { ranges: [{ first: 1, last: 1_000_000 }] } }],
++      })
++    ).toThrow("invalid_range")
++    expect(model.nodes.size).toBe(1)
++  })
++
++  it("renews a block ancestor when only its transient child is touched", () => {
++    const model = new SessionState()
++    model.replaceSnapshot({
++      protocolVersion: 1,
++      revision: revision(1),
++      nodes: [
++        {
++          ...element(1, [0, 0]),
++          content: { kind: protocol.Content.Kind.BLOCK },
++        },
++        element(2, [0, 0, 0]),
++      ],
++    })
++    const anchor = model.nodes.get("2")?.content
++    model.apply({
++      baseVersion: 1,
++      revision: revision(2),
++      operations: [
++        {
++          transients: {
++            key: 2,
++            path: [0, 0, 0],
++            elements: new Uint8Array([1]),
++            runId: "second",
++          },
++        },
++      ],
++    })
++    expect(model.nodes.get("1")?.runId).toBe("second")
++    expect(model.nodes.get("2")?.content).toBe(anchor)
++    expect(model.nodes.get("2")?.runId).toBe("first")
++  })
++
++  it("keeps a previous snapshot if its replacement has duplicate paths", () => {
++    const model = state()
++    expect(() =>
++      model.replaceSnapshot({
++        protocolVersion: 1,
++        revision: revision(3),
++        nodes: [element(1, [0, 0]), element(2, [0, 0])],
++      })
++    ).toThrow("duplicate_node")
++    expect(integer(model.revision.version)).toBe(1n)
++    expect(model.nodes.size).toBe(1)
++  })
++})
++
++describe("snapshot staging", () => {
++  it("acknowledges chunks independently of the applied tree", () => {
++    const model = state()
++    const bytes = protocol.Snapshot.encode({
++      protocolVersion: 1,
++      revision: revision(20),
++      nodes: Array.from({ length: 100 }, (_, index) =>
++        element(index + 1, [0, index])
++      ),
++    }).finish()
++    const staging = new SnapshotStaging(
++      {
++        id: 7,
++        revision: revision(20),
++        size: bytes.length,
++        hash: contentHash(bytes),
++      },
++      32 * 1024
++    )
++    for (let offset = 0; offset < bytes.length; offset += 256) {
++      const data = bytes.subarray(offset, Math.min(offset + 256, bytes.length))
++      const ack = staging.append({
++        id: 7,
++        offset,
++        data,
++        last: offset + data.length === bytes.length,
++      })
++      expect(integer(ack.stagedBytes)).toBe(BigInt(offset + data.length))
++      expect(integer(model.revision.version)).toBe(1n)
++    }
++    model.replaceSnapshot(staging.finish())
++    expect(integer(model.revision.version)).toBe(20n)
++    expect(model.nodes.size).toBe(100)
++  })
++
++  it("rejects corrupt content and oversized allocation before commit", () => {
++    const bytes = protocol.Snapshot.encode({
++      protocolVersion: 1,
++      revision: revision(2),
++    }).finish()
++    expect(
++      () =>
++        new SnapshotStaging(
++          {
++            id: 1,
++            revision: revision(2),
++            size: bytes.length,
++            hash: contentHash(bytes),
++          },
++          1
++        )
++    ).toThrow("invalid_snapshot")
++    const staging = new SnapshotStaging(
++      {
++        id: 1,
++        revision: revision(2),
++        size: bytes.length,
++        hash: "0".repeat(64),
++      },
++      1024
++    )
++    expect(() =>
++      staging.append({ id: 1, offset: 1, data: bytes, last: true })
++    ).toThrow("invalid_snapshot_chunk")
++    staging.append({ id: 1, offset: 0, data: bytes, last: true })
++    expect(() => staging.finish()).toThrow("snapshot_integrity")
++  })
++})
+--- /dev/null
++++ b/frontend/connection/src/SessionState.ts
+@@ -0,0 +1,303 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++// Mutable transport state is separate from React's immutable render tree.
++import { blake3 } from "@noble/hashes/blake3.js"
++import { bytesToHex } from "@noble/hashes/utils.js"
++import { blitnoi } from "@streamlit/protobuf"
++
++const protocol = blitnoi.session.v1
++export type SessionNode = blitnoi.session.v1.Node
++export type SessionRevision = blitnoi.session.v1.Revision.$Properties
++export type SessionOperation = blitnoi.session.v1.Operation.$Properties
++
++type Integer = number | { toString(): string } | null | undefined
++
++export function integer(value: Integer): bigint {
++  if (typeof value === "number" && !Number.isSafeInteger(value)) {
++    throw new Error("invalid_integer")
++  }
++  const result = BigInt(value?.toString() ?? "0")
++  if (result < 0n || result > 0xffffffffffffffffn) {
++    throw new Error("invalid_integer")
++  }
++  return result
++}
++
++export function sameRevision(a: SessionRevision, b: SessionRevision): boolean {
++  return a.epoch === b.epoch && integer(a.version) === integer(b.version)
++}
++
++export function contentHash(bytes: Uint8Array): string {
++  // A zero-copy view also accepts protobuf buffers from another realm.
++  return bytesToHex(
++    blake3(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength))
++  )
++}
++
++export interface AppliedSessionUpdate {
++  changed: Set<string>
++  removed: Set<string>
++  operations: readonly SessionOperation[]
++}
++
++/** Validate a whole commit and roll back touched entries if it is malformed.
++ * Normal updates touch O(changed nodes + ancestors), without copying the page.
++ */
++export class SessionState {
++  readonly nodes = new Map<string, SessionNode>()
++  private readonly paths = new Map<string, string>()
++  revision: SessionRevision = { epoch: "", version: 0 }
++
++  constructor(
++    readonly maxNodes = 20_000,
++    readonly maxDepth = 64
++  ) {}
++
++  apply(update: blitnoi.session.v1.Update.$Properties): AppliedSessionUpdate {
++    const revision = update.revision
++    if (!revision || revision.epoch !== this.revision.epoch) {
++      throw new Error("wrong_epoch")
++    }
++    if (
++      integer(update.baseVersion) !== integer(this.revision.version) ||
++      integer(revision.version) <= integer(update.baseVersion)
++    ) {
++      throw new Error("wrong_base")
++    }
++    const before = new Map<string, SessionNode | undefined>()
++    const changed = new Set<string>()
++    const removed = new Set<string>()
++    const replace = (node: SessionNode): void => {
++      const key = integer(node.key).toString()
++      this.validateNode(node)
++      const path = node.path.join("/")
++      const occupying = this.paths.get(path)
++      if (occupying && occupying !== key) throw new Error("path_collision")
++      if (!before.has(key)) before.set(key, this.nodes.get(key))
++      const previous = this.nodes.get(key)
++      if (previous) this.paths.delete(previous.path.join("/"))
++      this.nodes.set(key, node)
++      this.paths.set(path, key)
++      changed.add(key)
++      removed.delete(key)
++      if (this.nodes.size > this.maxNodes)
++        throw new Error("resource_exhausted")
++    }
++    const existing = (key: Integer): SessionNode => {
++      const node = this.nodes.get(integer(key).toString())
++      if (!node) throw new Error("unknown_node")
++      return node
++    }
++    const touchParents = (node: SessionNode, runId: string): void => {
++      for (let depth = 2; depth < node.path.length; depth++) {
++        const key = this.paths.get(node.path.slice(0, depth).join("/"))
++        const parent = key ? this.nodes.get(key) : undefined
++        if (!parent || parent.content?.kind !== protocol.Content.Kind.BLOCK) {
++          throw new Error("missing_parent")
++        }
++        if (parent.runId !== runId) {
++          replace(protocol.Node.create({ ...parent, runId }))
++        }
++      }
++    }
++    try {
++      for (const operation of update.operations ?? []) {
++        if (operation.insert || operation.replace) {
++          const node = protocol.Node.create(
++            operation.insert ?? operation.replace!
++          )
++          if (operation.replace) existing(node.key)
++          replace(node)
++          touchParents(node, node.runId)
++        } else if (operation.keep) {
++          const keep = operation.keep
++          const keys = [...(keep.keys ?? [])].map(key =>
++            integer(key).toString()
++          )
++          for (const range of keep.ranges ?? []) {
++            const first = integer(range.first)
++            const last = integer(range.last)
++            if (
++              last < first ||
++              last - first + BigInt(keys.length) >= BigInt(this.maxNodes)
++            ) {
++              throw new Error("invalid_range")
++            }
++            for (let key = first; key <= last; key++) keys.push(key.toString())
++          }
++          if (keys.length > this.maxNodes)
++            throw new Error("resource_exhausted")
++          for (const key of keys) {
++            const node = existing({ toString: () => key })
++            const next = protocol.Node.create({
++              ...node,
++              runId: keep.runId ?? "",
++              fragmentId: keep.fragmentId ?? "",
++              activeScriptHash: keep.activeScriptHash ?? "",
++            })
++            replace(next)
++            touchParents(next, next.runId)
++          }
++        } else if (operation.remove) {
++          for (const value of operation.remove.keys ?? []) {
++            const node = existing(value)
++            const key = integer(value).toString()
++            if (!before.has(key)) before.set(key, node)
++            this.nodes.delete(key)
++            this.paths.delete(node.path.join("/"))
++            changed.delete(key)
++            removed.add(key)
++          }
++        } else if (operation.relocate) {
++          const node = existing(operation.relocate.key)
++          replace(
++            protocol.Node.create({
++              ...node,
++              path: operation.relocate.path ?? [],
++            })
++          )
++        } else if (operation.transients) {
++          const transient = operation.transients
++          const key = integer(transient.key).toString()
++          const node =
++            this.nodes.get(key) ??
++            protocol.Node.create({ key: transient.key, path: transient.path })
++          const next = protocol.Node.create({
++            ...node,
++            transients: transient.elements ?? new Uint8Array(),
++            transientRunId: transient.runId ?? "",
++            transientFragmentId: transient.fragmentId ?? "",
++            transientActiveScriptHash: transient.activeScriptHash ?? "",
++          })
++          replace(next)
++          touchParents(next, transient.runId ?? "")
++        } else if (
++          !operation.runStarted &&
++          !operation.runFinished &&
++          !operation.metadata &&
++          !operation.widgets
++        ) {
++          throw new Error("unknown_operation")
++        }
++      }
++    } catch (error) {
++      for (const [key, node] of before) {
++        if (node) this.nodes.set(key, node)
++        else this.nodes.delete(key)
++      }
++      this.paths.clear()
++      for (const [key, node] of this.nodes)
++        this.paths.set(node.path.join("/"), key)
++      throw error
++    }
++    this.revision = { ...revision }
++    return { changed, removed, operations: update.operations ?? [] }
++  }
++
++  replaceSnapshot(snapshot: blitnoi.session.v1.Snapshot.$Properties): void {
++    if (snapshot.protocolVersion !== 1 || !snapshot.revision?.epoch) {
++      throw new Error("invalid_snapshot")
++    }
++    const replacement = new SessionState(this.maxNodes, this.maxDepth)
++    for (const properties of snapshot.nodes ?? []) {
++      const node = protocol.Node.create(properties)
++      replacement.validateNode(node)
++      const key = integer(node.key).toString()
++      const path = node.path.join("/")
++      if (replacement.nodes.has(key) || replacement.paths.has(path))
++        throw new Error("duplicate_node")
++      replacement.nodes.set(key, node)
++      replacement.paths.set(path, key)
++      if (replacement.nodes.size > this.maxNodes)
++        throw new Error("resource_exhausted")
++    }
++    for (const node of replacement.nodes.values()) {
++      for (let depth = 2; depth < node.path.length; depth++) {
++        const key = replacement.paths.get(node.path.slice(0, depth).join("/"))
++        if (
++          !key ||
++          replacement.nodes.get(key)?.content?.kind !==
++            protocol.Content.Kind.BLOCK
++        ) {
++          throw new Error("missing_parent")
++        }
++      }
++    }
++    this.nodes.clear()
++    this.paths.clear()
++    for (const [key, node] of replacement.nodes) this.nodes.set(key, node)
++    for (const [path, key] of replacement.paths) this.paths.set(path, key)
++    this.revision = { ...snapshot.revision }
++  }
++
++  private validateNode(node: SessionNode): void {
++    if (
++      integer(node.key) === 0n ||
++      node.path.length < 2 ||
++      node.path.length > this.maxDepth ||
++      node.path[0] > 3 ||
++      node.path.some(
++        index =>
++          !Number.isInteger(index) || index < 0 || index >= this.maxNodes
++      )
++    )
++      throw new Error("invalid_node")
++  }
++}
++
++/** Staging receipts acknowledge bytes only, never the displayed tree. */
++export class SnapshotStaging {
++  private readonly bytes: Uint8Array
++  private offset = 0
++
++  constructor(
++    readonly begin: blitnoi.session.v1.SnapshotBegin.$Properties,
++    maxBytes: number
++  ) {
++    const size = integer(begin.size)
++    if (
++      !begin.revision?.epoch ||
++      !/^[a-f0-9]{64}$/.test(begin.hash ?? "") ||
++      size === 0n ||
++      size > BigInt(maxBytes)
++    ) {
++      throw new Error("invalid_snapshot")
++    }
++    this.bytes = new Uint8Array(Number(size))
++  }
++
++  append(
++    chunk: blitnoi.session.v1.SnapshotChunk.$Properties
++  ): blitnoi.session.v1.SnapshotAck.$Properties {
++    if (
++      integer(chunk.id) !== integer(this.begin.id) ||
++      integer(chunk.offset) !== BigInt(this.offset) ||
++      !chunk.data?.length ||
++      chunk.data.length > this.bytes.length - this.offset
++    ) {
++      throw new Error("invalid_snapshot_chunk")
++    }
++    const end = this.offset + chunk.data.length
++    if (Boolean(chunk.last) !== (end === this.bytes.length))
++      throw new Error("invalid_snapshot_boundary")
++    this.bytes.set(chunk.data, this.offset)
++    this.offset = end
++    return { id: this.begin.id, stagedBytes: this.offset }
++  }
++
++  finish(): blitnoi.session.v1.Snapshot {
++    if (
++      this.offset !== this.bytes.length ||
++      contentHash(this.bytes) !== this.begin.hash
++    ) {
++      throw new Error("snapshot_integrity")
++    }
++    const snapshot = protocol.Snapshot.decode(this.bytes)
++    if (
++      !snapshot.revision ||
++      !sameRevision(snapshot.revision, this.begin.revision!)
++    ) {
++      throw new Error("snapshot_revision")
++    }
++    return snapshot
++  }
++}
+--- /dev/null
++++ b/frontend/connection/src/SessionTransport.test.ts
+@@ -0,0 +1,270 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++import { blitnoi } from "@streamlit/protobuf"
++import { SessionTransport, type SessionCallbacks } from "./SessionTransport"
++import { integer } from "./SessionState"
++
++const protocol = blitnoi.session.v1
++const limits = {
++  creditBytes: 262144,
++  frameBytes: 65536,
++  snapshotBytes: 33554432,
++  ackDelayMs: 8,
++  pendingCommands: 128,
++  pendingCommandBytes: 2097152,
++}
++function frame(
++  message: blitnoi.session.v1.ServerFrame.$Properties
++): ArrayBuffer {
++  return new Uint8Array(protocol.ServerFrame.encode(message).finish()).buffer
++}
++function welcome(generation = 1): ArrayBuffer {
++  return frame({
++    connectionGeneration: generation,
++    welcome: {
++      protocolVersion: 1,
++      sessionId: "session",
++      ticket: "ticket",
++      clientInstanceId: "client",
++      connectionGeneration: generation,
++      current: { epoch: "epoch", version: 0 },
++      limits,
++    },
++  })
++}
++function setup(): {
++  client: SessionTransport
++  callbacks: SessionCallbacks
++  sent: blitnoi.session.v1.ClientFrame[]
++} {
++  sessionStorage.clear()
++  const callbacks: SessionCallbacks = {
++    welcome: vi.fn(),
++    state: vi.fn(async () => {}),
++    effect: vi.fn(async () => {}),
++    outcome: vi.fn(),
++    heartbeat: vi.fn(),
++    failed: vi.fn(),
++  }
++  const sent: blitnoi.session.v1.ClientFrame[] = []
++  const client = new SessionTransport("https://app.example/", callbacks)
++  client.open(bytes => sent.push(protocol.ClientFrame.decode(bytes)))
++  return { client, callbacks, sent }
++}
++
++beforeEach(() => vi.useFakeTimers())
++afterEach(() => vi.useRealTimers())
++
++it("acknowledges a tree revision only after its render commit", async () => {
++  const { client, callbacks, sent } = setup()
++  await client.receive(welcome())
++  let commit!: () => void
++  vi.mocked(callbacks.state).mockImplementationOnce(
++    () =>
++      new Promise<void>(resolve => {
++        commit = resolve
++      })
++  )
++  const applying = client.receive(
++    frame({
++      connectionGeneration: 1,
++      update: {
++        baseVersion: 0,
++        revision: { epoch: "epoch", version: 1 },
++        operations: [],
++      },
++    })
++  )
++  await Promise.resolve()
++  await vi.advanceTimersByTimeAsync(20)
++  expect(sent.filter(value => value.ack)).toHaveLength(0)
++  commit()
++  await applying
++  await vi.advanceTimersByTimeAsync(8)
++  const ack = sent.find(value => value.ack)?.ack
++  expect(integer(ack?.applied?.version)).toBe(BigInt(1))
++  client.close()
++})
++
++it("retries exactly the captured command bytes after reconnect", async () => {
++  const { client, sent } = setup()
++  await client.receive(welcome())
++  const widget = { id: "name", stringValue: "Alice" }
++  client.send({
++    rerunScript: {
++      widgetStates: {
++        widgets: [widget, { id: "submit", triggerValue: true }],
++      },
++    },
++  })
++  widget.stringValue = "Bob"
++  const original = sent.find(value => value.command)?.command
++  client.close()
++  client.open(bytes => sent.push(protocol.ClientFrame.decode(bytes)))
++  await client.receive(welcome(2))
++  const retried = sent.filter(value => value.command).at(-1)?.command
++  expect(retried).toEqual(original)
++  expect(retried?.rerun?.widgetStates?.widgets?.[0].stringValue).toBe("Alice")
++  client.close()
++})
++
++it("does not acknowledge an effect merely because it was received", async () => {
++  const { client, callbacks, sent } = setup()
++  await client.receive(welcome())
++  let handled!: () => void
++  vi.mocked(callbacks.effect).mockImplementationOnce(
++    () =>
++      new Promise<void>(resolve => {
++        handled = resolve
++      })
++  )
++  const applying = client.receive(
++    frame({
++      connectionGeneration: 1,
++      effect: {
++        seq: 1,
++        afterVersion: 0,
++        operation: { metadata: { kind: 1003, data: new Uint8Array([1]) } },
++      },
++    })
++  )
++  await Promise.resolve()
++  await vi.advanceTimersByTimeAsync(20)
++  expect(sent.filter(value => value.ack)).toHaveLength(0)
++  handled()
++  await applying
++  await vi.advanceTimersByTimeAsync(8)
++  expect(integer(sent.find(value => value.ack)?.ack?.handledEffect)).toBe(
++    BigInt(1)
++  )
++  await client.receive(
++    frame({
++      connectionGeneration: 1,
++      effect: { seq: 1, afterVersion: 0, expired: true },
++    })
++  )
++  expect(callbacks.effect).toHaveBeenCalledTimes(1)
++  client.close()
++})
++
++it("requests a snapshot if disconnect interrupted a render commit", async () => {
++  const { client, callbacks, sent } = setup()
++  await client.receive(welcome())
++  let commit!: () => void
++  vi.mocked(callbacks.state).mockImplementationOnce(
++    () =>
++      new Promise<void>(resolve => {
++        commit = resolve
++      })
++  )
++  const applying = client.receive(
++    frame({
++      connectionGeneration: 1,
++      update: {
++        baseVersion: 0,
++        revision: { epoch: "epoch", version: 1 },
++        operations: [],
++      },
++    })
++  )
++  await Promise.resolve()
++  client.close()
++  client.open(bytes => sent.push(protocol.ClientFrame.decode(bytes)))
++  expect(sent.at(-1)?.hello?.applied).toBeNull()
++  await client.receive(welcome(2))
++  commit()
++  await applying
++  await vi.advanceTimersByTimeAsync(20)
++  expect(sent.filter(value => value.ack)).toHaveLength(0)
++  client.close()
++})
++
++it("never retries uncertain commands after durable recovery", async () => {
++  const { client, callbacks, sent } = setup()
++  await client.receive(welcome())
++  client.send({
++    rerunScript: {
++      widgetStates: { widgets: [{ id: "submit", triggerValue: true }] },
++    },
++  })
++  client.send({
++    rerunScript: {
++      widgetStates: { widgets: [{ id: "submit", triggerValue: true }] },
++    },
++  })
++  client.close()
++  client.open(bytes => sent.push(protocol.ClientFrame.decode(bytes)))
++  const commandCount = sent.filter(value => value.command).length
++  await client.receive(
++    frame({
++      connectionGeneration: 2,
++      welcome: {
++        protocolVersion: 1,
++        sessionId: "session",
++        ticket: "ticket",
++        clientInstanceId: "successor",
++        connectionGeneration: 2,
++        current: { epoch: "recovered", version: 0 },
++        limits,
++        recovered: true,
++        runtimeRebuilding: true,
++        recoveredOutcomes: [
++          {
++            clientInstanceId: "client",
++            seq: 1,
++            status: protocol.CommandOutcome.Status.COMPLETED,
++          },
++        ],
++      },
++    })
++  )
++  expect(sent.filter(value => value.command)).toHaveLength(commandCount)
++  expect(callbacks.outcome).toHaveBeenCalledWith(
++    expect.objectContaining({
++      seq: expect.anything(),
++      status: protocol.CommandOutcome.Status.OUTCOME_UNKNOWN,
++      code: "runtime_lost",
++    })
++  )
++  expect(callbacks.outcome).toHaveBeenCalledTimes(2)
++  client.send({ rerunScript: {} })
++  const command = sent.filter(value => value.command).at(-1)?.command
++  expect(command?.clientInstanceId).toBe("successor")
++  expect(integer(command?.seq)).toBe(1n)
++  client.close()
++})
++
++it("does not repeat an already handled effect from a recovered checkpoint", async () => {
++  const { client, callbacks, sent } = setup()
++  await client.receive(welcome())
++  const effect = {
++    seq: 1,
++    sourceEpoch: "epoch",
++    afterVersion: 0,
++    operation: { metadata: { kind: 1003, data: new Uint8Array([1]) } },
++  }
++  await client.receive(frame({ connectionGeneration: 1, effect }))
++  client.close()
++  client.open(bytes => sent.push(protocol.ClientFrame.decode(bytes)))
++  await client.receive(
++    frame({
++      connectionGeneration: 2,
++      welcome: {
++        protocolVersion: 1,
++        sessionId: "session",
++        ticket: "ticket",
++        clientInstanceId: "successor",
++        connectionGeneration: 2,
++        current: { epoch: "recovered", version: 0 },
++        limits,
++        recovered: true,
++      },
++    })
++  )
++  await client.receive(frame({ connectionGeneration: 2, effect }))
++  await vi.advanceTimersByTimeAsync(8)
++  expect(callbacks.effect).toHaveBeenCalledTimes(1)
++  expect(
++    integer(sent.filter(value => value.ack).at(-1)?.ack?.handledEffect)
++  ).toBe(1n)
++  client.close()
++})
+--- /dev/null
++++ b/frontend/connection/src/SessionTransport.ts
+@@ -0,0 +1,520 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++import { BackMsg, blitnoi } from "@streamlit/protobuf"
++import {
++  SessionState,
++  SnapshotStaging,
++  integer,
++  sameRevision,
++  type AppliedSessionUpdate,
++} from "./SessionState"
++
++const protocol = blitnoi.session.v1
++export interface SessionCallbacks {
++  welcome: (welcome: blitnoi.session.v1.Welcome) => void
++  state: (
++    state: SessionState,
++    update: AppliedSessionUpdate | blitnoi.session.v1.Snapshot
++  ) => Promise<void>
++  effect: (effect: blitnoi.session.v1.Effect) => Promise<void>
++  outcome: (outcome: blitnoi.session.v1.CommandOutcome) => void
++  heartbeat: () => void
++  failed: (code: string) => void
++}
++interface Identity {
++  session: string
++  ticket: string
++  tab: string
++}
++
++function safeNumber(
++  value: number | { toString(): string } | null | undefined
++): number {
++  const converted = integer(value)
++  if (converted > BigInt(Number.MAX_SAFE_INTEGER))
++    throw new Error("integer_overflow")
++  return Number(converted)
++}
++
++/** A retained page's protocol incarnation. Reconnects reuse immutable command
++ * bytes; a fresh document gets a new server-issued client ID and sequence space.
++ */
++export class SessionTransport {
++  readonly state = new SessionState()
++  private identity: Identity
++  private readonly storageKey: string
++  private readonly seenEffects = new Map<string, bigint>()
++  private client = ""
++  private nextSequence = 1
++  private generation = 0
++  private effectHandled = 0
++  private outcomeHandled = 0
++  private readonly commands = new Map<number, Uint8Array>()
++  private commandBytes = 0
++  private sender?: (bytes: Uint8Array) => void
++  private connected = false
++  private limits = protocol.Limits.create({
++    creditBytes: 256 * 1024,
++    frameBytes: 64 * 1024,
++    snapshotBytes: 32 * 1024 * 1024,
++    ackDelayMs: 8,
++    pendingCommands: 128,
++    pendingCommandBytes: 2 * 1024 * 1024,
++  })
++  private staging?: SnapshotStaging
++  private processing = Promise.resolve()
++  private queuedBytes = 0
++  private ackTimer?: ReturnType<typeof setTimeout>
++  private connection = 0
++  private applied?: blitnoi.session.v1.Revision.$Properties
++  private needsSnapshot = false
++  private prepared?: Promise<void>
++  private releaseTab?: () => void
++
++  constructor(
++    private readonly baseURL: string,
++    private readonly callbacks: SessionCallbacks
++  ) {
++    this.storageKey = `blitnoi:session:v1:${new URL(baseURL).pathname}`
++    this.identity = { session: "", ticket: "", tab: crypto.randomUUID() }
++    try {
++      const stored: unknown = JSON.parse(
++        sessionStorage.getItem(this.storageKey) ?? "null"
++      )
++      if (stored && typeof stored === "object") {
++        const value = stored as Record<string, unknown>
++        if (
++          ["session", "ticket", "tab"].every(
++            key =>
++              typeof value[key] === "string" &&
++              (value[key] as string).length <= 128
++          )
++        ) {
++          this.identity = {
++            session: value.session as string,
++            ticket: value.ticket as string,
++            tab: value.tab as string,
++          }
++          if (Array.isArray(value.effects) && value.effects.length <= 1024) {
++            for (const entry of value.effects) {
++              if (
++                Array.isArray(entry) &&
++                entry.length === 2 &&
++                typeof entry[0] === "string" &&
++                entry[0].length <= 128 &&
++                typeof entry[1] === "string" &&
++                /^\d{1,20}$/.test(entry[1])
++              )
++                this.seenEffects.set(entry[0], BigInt(entry[1]))
++            }
++          }
++        }
++      }
++    } catch {
++      /* Storage may be disabled; a new session still works. */
++    }
++  }
++
++  /** sessionStorage is copied by duplicated tabs. Only the document holding
++   * this exclusive lock may resume that identity; another tab starts fresh.
++   * Without Web Locks we deliberately give up reload retention.
++   */
++  prepare(): Promise<void> {
++    if (this.prepared) return this.prepared
++    this.prepared = new Promise<void>((resolve, reject) => {
++      if (!navigator.locks) {
++        this.identity = { session: "", ticket: "", tab: crypto.randomUUID() }
++        resolve()
++        return
++      }
++      const claim = (): void => {
++        void navigator.locks
++          .request(
++            `blitnoi:tab:${this.identity.tab}`,
++            { ifAvailable: true },
++            async lock => {
++              if (!lock) {
++                this.identity = {
++                  session: "",
++                  ticket: "",
++                  tab: crypto.randomUUID(),
++                }
++                claim()
++                return
++              }
++              await new Promise<void>(release => {
++                this.releaseTab = release
++                resolve()
++              })
++            }
++          )
++          .catch(reject)
++      }
++      claim()
++    })
++    return this.prepared
++  }
++
++  destroy(): void {
++    this.close()
++    this.releaseTab?.()
++    this.releaseTab = undefined
++  }
++
++  get credentials(): readonly string[] {
++    return this.identity.session
++      ? [this.identity.session, this.identity.ticket, this.identity.tab]
++      : []
++  }
++  get scope(): {
++    baseURL: string
++    session: string
++    ticket: string
++    tab: string
++    epoch: string
++    authorizationVersion: string
++  } {
++    return {
++      ...this.identity,
++      baseURL: this.baseURL,
++      epoch: this.state.revision.epoch ?? "",
++      authorizationVersion: String(this.generation),
++    }
++  }
++
++  open(sender: (bytes: Uint8Array) => void): void {
++    this.connection += 1
++    this.sender = sender
++    this.connected = false
++    this.staging = undefined
++    this.processing = Promise.resolve()
++    this.queuedBytes = 0
++    this.sendFrame(
++      {
++        hello: {
++          versions: [1],
++          capabilities: ["byte_credit", "snapshot_staging", "http_content"],
++          sessionId: this.identity.session,
++          tabId: this.identity.tab,
++          clientInstanceId: this.client,
++          applied: this.needsSnapshot ? undefined : this.applied,
++          handledEffect: this.effectHandled,
++          handledOutcome: this.outcomeHandled,
++        },
++      },
++      0
++    )
++  }
++
++  close(): void {
++    if (this.applied && !sameRevision(this.applied, this.state.revision))
++      this.needsSnapshot = true
++    this.connection += 1
++    this.connected = false
++    this.sender = undefined
++    this.staging = undefined
++    if (this.ackTimer) clearTimeout(this.ackTimer)
++    this.ackTimer = undefined
++  }
++
++  receive(buffer: ArrayBuffer): Promise<void> {
++    const connection = this.connection
++    const bytes = new Uint8Array(buffer)
++    const maximum =
++      safeNumber(this.limits.creditBytes) + this.limits.frameBytes
++    if (
++      bytes.length > this.limits.frameBytes ||
++      this.queuedBytes + bytes.length > maximum
++    ) {
++      this.callbacks.failed("resource_exhausted")
++      return Promise.reject(new Error("resource_exhausted"))
++    }
++    this.queuedBytes += bytes.length
++    this.processing = this.processing
++      .then(async () => {
++        if (connection !== this.connection) return
++        try {
++          await this.apply(protocol.ServerFrame.decode(bytes), connection)
++        } finally {
++          if (connection === this.connection) this.queuedBytes -= bytes.length
++        }
++      })
++      .catch((error: unknown) => {
++        if (connection === this.connection) {
++          this.needsSnapshot = true
++          const code =
++            error instanceof Error && /^[a-z_]{1,48}$/.test(error.message)
++              ? error.message
++              : "invalid_frame"
++          this.callbacks.failed(code)
++        }
++      })
++    return this.processing
++  }
++
++  send(message: BackMsg.$Properties): void {
++    if (message.appHeartbeat) {
++      this.sendFrame({ heartbeat: true })
++      return
++    }
++    if (!this.connected || !this.client) throw new Error("session_not_ready")
++    const command: blitnoi.session.v1.Command.$Properties = {
++      clientInstanceId: this.client,
++      seq: this.nextSequence,
++      clientStorage: message.blitnoiClientStorage,
++    }
++    if (message.rerunScript) command.rerun = message.rerunScript
++    else if (message.stopScript !== undefined && message.stopScript !== null)
++      command.stop = message.stopScript
++    else if (message.clearCache !== undefined && message.clearCache !== null)
++      command.clearCache = message.clearCache
++    else if (
++      message.setRunOnSave !== undefined &&
++      message.setRunOnSave !== null
++    )
++      command.runOnSave = message.setRunOnSave
++    else if (message.fileUrlsRequest)
++      command.fileUrls = message.fileUrlsRequest
++    else if (message.backendOperationRequest)
++      command.backendOperation = message.backendOperationRequest
++    else if (message.loadGitInfo !== undefined && message.loadGitInfo !== null)
++      command.gitInfo = message.loadGitInfo
++    else if (!message.blitnoiClientStorage)
++      throw new Error("unsupported_command")
++    const bytes = protocol.Command.encode(command).finish()
++    if (
++      this.commands.size >= this.limits.pendingCommands ||
++      this.commandBytes + bytes.length >
++        safeNumber(this.limits.pendingCommandBytes) ||
++      this.nextSequence >= Number.MAX_SAFE_INTEGER
++    ) {
++      throw new Error("resource_exhausted")
++    }
++    this.commands.set(this.nextSequence++, bytes)
++    this.commandBytes += bytes.length
++    this.sendFrame({ command })
++  }
++
++  private sendFrame(
++    message: blitnoi.session.v1.ClientFrame.$Properties,
++    generation = this.generation
++  ): void {
++    if (!this.sender) return
++    this.sender(
++      protocol.ClientFrame.encode({
++        ...message,
++        connectionGeneration: generation,
++      }).finish()
++    )
++  }
++
++  private acknowledge(): void {
++    if (this.ackTimer || !this.connected) return
++    this.ackTimer = setTimeout(
++      () => {
++        this.ackTimer = undefined
++        this.sendFrame({
++          ack: {
++            applied: this.applied,
++            handledEffect: this.effectHandled,
++            handledOutcome: this.outcomeHandled,
++          },
++        })
++      },
++      Math.min(this.limits.ackDelayMs, 8)
++    )
++  }
++
++  private persistIdentity(): void {
++    try {
++      sessionStorage.setItem(
++        this.storageKey,
++        JSON.stringify({
++          ...this.identity,
++          effects: [...this.seenEffects].map(([epoch, seq]) => [
++            epoch,
++            seq.toString(),
++          ]),
++        })
++      )
++    } catch {
++      // Without durable receipt history a later document must start fresh.
++      try {
++        sessionStorage.removeItem(this.storageKey)
++      } catch {
++        /* Storage disabled. */
++      }
++    }
++  }
++
++  private async apply(
++    frame: blitnoi.session.v1.ServerFrame,
++    connection: number
++  ): Promise<void> {
++    if (frame.welcome) {
++      if (
++        this.connected ||
++        frame.welcome.protocolVersion !== 1 ||
++        !frame.welcome.current?.epoch ||
++        !frame.welcome.limits
++      )
++        throw new Error("invalid_welcome")
++      const welcome = protocol.Welcome.create(frame.welcome)
++      const generation = safeNumber(welcome.connectionGeneration)
++      if (
++        generation === 0 ||
++        safeNumber(frame.connectionGeneration) !== generation
++      )
++        throw new Error("invalid_generation")
++      const recovered = welcome.recovered
++      const changedEpoch = this.state.revision.epoch !== welcome.current?.epoch
++      if (recovered) {
++        const previous = this.client
++        const outcomes = new Map(
++          (welcome.recoveredOutcomes ?? [])
++            .filter(outcome => outcome.clientInstanceId === previous)
++            .map(outcome => [safeNumber(outcome.seq), outcome])
++        )
++        for (const seq of this.commands.keys()) {
++          const outcome = outcomes.get(seq)
++          this.callbacks.outcome(
++            protocol.CommandOutcome.create(
++              outcome ?? {
++                clientInstanceId: previous,
++                seq,
++                status: protocol.CommandOutcome.Status.OUTCOME_UNKNOWN,
++                code: "runtime_lost",
++              }
++            )
++          )
++        }
++        this.commands.clear()
++        this.commandBytes = 0
++        this.nextSequence = 1
++        this.outcomeHandled = 0
++      }
++      if (changedEpoch) this.effectHandled = 0
++      this.generation = generation
++      this.limits = protocol.Limits.create(welcome.limits!)
++      this.client = welcome.clientInstanceId
++      this.identity = {
++        session: welcome.sessionId,
++        ticket: welcome.ticket,
++        tab: this.identity.tab,
++      }
++      this.nextSequence = Math.max(
++        this.nextSequence,
++        safeNumber(welcome.acceptedSeq) + 1
++      )
++      this.effectHandled = Math.max(
++        this.effectHandled,
++        safeNumber(welcome.handledEffect)
++      )
++      this.outcomeHandled = Math.max(
++        this.outcomeHandled,
++        safeNumber(welcome.handledOutcome)
++      )
++      if (
++        this.needsSnapshot ||
++        this.state.revision.epoch !== welcome.current!.epoch
++      ) {
++        this.state.replaceSnapshot({
++          protocolVersion: 1,
++          revision: { epoch: welcome.current!.epoch, version: 0 },
++          nodes: [],
++        })
++        this.applied = { ...this.state.revision }
++      }
++      this.persistIdentity()
++      this.connected = true
++      for (const bytes of this.commands.values())
++        this.sendFrame({ command: protocol.Command.decode(bytes) })
++      this.callbacks.welcome(welcome)
++      return
++    }
++    if (
++      !this.connected ||
++      safeNumber(frame.connectionGeneration) !== this.generation
++    )
++      throw new Error("stale_connection")
++    if (frame.update) {
++      if (this.staging) throw new Error("snapshot_barrier")
++      const update = this.state.apply(frame.update)
++      const revision = { ...this.state.revision }
++      await this.callbacks.state(this.state, update)
++      if (connection === this.connection) {
++        this.applied = revision
++        this.acknowledge()
++      }
++    } else if (frame.snapshotBegin) {
++      if (this.staging) throw new Error("snapshot_barrier")
++      this.staging = new SnapshotStaging(
++        frame.snapshotBegin,
++        safeNumber(this.limits.snapshotBytes)
++      )
++    } else if (frame.snapshotChunk) {
++      if (!this.staging) throw new Error("snapshot_barrier")
++      this.sendFrame({ snapshotAck: this.staging.append(frame.snapshotChunk) })
++      if (frame.snapshotChunk.last) {
++        const snapshot = this.staging.finish()
++        this.state.replaceSnapshot(snapshot)
++        await this.callbacks.state(this.state, snapshot)
++        if (connection !== this.connection) return
++        this.staging = undefined
++        this.applied = { ...snapshot.revision! }
++        this.needsSnapshot = false
++        this.acknowledge()
++      }
++    } else if (frame.outcome) {
++      const outcome = protocol.CommandOutcome.create(frame.outcome)
++      if (outcome.clientInstanceId !== this.client)
++        throw new Error("unknown_client")
++      const delivery = safeNumber(outcome.deliverySeq)
++      if (delivery <= this.outcomeHandled) {
++        this.acknowledge()
++        return
++      }
++      this.callbacks.outcome(outcome)
++      if (outcome.status !== protocol.CommandOutcome.Status.ACCEPTED) {
++        const key = safeNumber(outcome.seq)
++        this.commandBytes -= this.commands.get(key)?.length ?? 0
++        this.commands.delete(key)
++      }
++      this.outcomeHandled = delivery
++      this.acknowledge()
++    } else if (frame.effect) {
++      const effect = protocol.Effect.create(frame.effect)
++      const sequence = safeNumber(effect.seq)
++      if (sequence <= this.effectHandled) {
++        this.acknowledge()
++        return
++      }
++      if (
++        sequence !== this.effectHandled + 1 ||
++        integer(effect.afterVersion) > integer(this.state.revision.version)
++      )
++        throw new Error("effect_barrier")
++      const sourceEpoch = effect.sourceEpoch || this.state.revision.epoch || ""
++      if (!sourceEpoch || sourceEpoch.length > 128)
++        throw new Error("invalid_effect")
++      if (!this.seenEffects.has(sourceEpoch) && this.seenEffects.size >= 1024)
++        throw new Error("effect_history_full")
++      if (
++        !effect.expired &&
++        integer(effect.seq) > (this.seenEffects.get(sourceEpoch) ?? 0n)
++      )
++        await this.callbacks.effect(effect)
++      this.seenEffects.set(
++        sourceEpoch,
++        integer(effect.seq) > (this.seenEffects.get(sourceEpoch) ?? 0n)
++          ? integer(effect.seq)
++          : this.seenEffects.get(sourceEpoch)!
++      )
++      this.persistIdentity()
++      if (connection !== this.connection) return
++      this.effectHandled = sequence
++      this.acknowledge()
++    } else if (frame.heartbeat) this.callbacks.heartbeat()
++    else if (frame.error) throw new Error(frame.error.code ?? "protocol_error")
++    else throw new Error("invalid_frame")
++  }
++}
+--- a/frontend/connection/src/StaticConnection.test.tsx
++++ b/frontend/connection/src/StaticConnection.test.tsx
+@@ -114,13 +114,7 @@ describe("StaticConnection", () => {
+       const staticConfigUrl = "www.example.com"
+ 
+       // Mock fetch for our protos
+-      // @ts-expect-error - fetch mock does not return a Response
+-      global.fetch = vi.fn(() =>
+-        Promise.resolve({
+-          ok: true,
+-          arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)),
+-        })
+-      )
++      globalThis.fetch = vi.fn(async () => new Response(new ArrayBuffer(8)))
+ 
+       const result = await getProtoResponse(staticAppId, staticConfigUrl)
+ 
+@@ -162,13 +156,7 @@ describe("StaticConnection", () => {
+ 
+     it("decodes and dispatches messages", async () => {
+       // Handles getProtoResponse
+-      // @ts-expect-error - fetch mock does not return a Response
+-      global.fetch = vi.fn(() =>
+-        Promise.resolve({
+-          ok: true,
+-          arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)),
+-        })
+-      )
++      globalThis.fetch = vi.fn(async () => new Response(new ArrayBuffer(8)))
+ 
+       const mockForwardMsgList = ForwardMsgList.create({
+         messages: [
+@@ -191,15 +179,9 @@ describe("StaticConnection", () => {
+       expect(onMessage).toHaveBeenCalledTimes(2)
+     })
+ 
+-    it("logs error if arrayBuffer is undefined", async () => {
++    it("logs error if the snapshot is unavailable", async () => {
+       // Handles getProtoResponse
+-      // @ts-expect-error - fetch mock does not return a Response
+-      global.fetch = vi.fn(() =>
+-        Promise.resolve({
+-          ok: true,
+-          arrayBuffer: () => Promise.resolve(null),
+-        })
+-      )
++      globalThis.fetch = vi.fn(async () => new Response(null, { status: 404 }))
+ 
+       await dispatchAppForwardMessages(
+         staticAppId,
+@@ -238,19 +220,8 @@ describe("StaticConnection", () => {
+       )
+ 
+       // Handles getProtoResponse
+-      // @ts-expect-error - fetch mock does not return a Response
+-      global.fetch = vi.fn(() =>
+-        Promise.resolve({
+-          ok: true,
+-          arrayBuffer: () =>
+-            Promise.resolve(
+-              encodedForwardMsgList.buffer.slice(
+-                encodedForwardMsgList.byteOffset,
+-                encodedForwardMsgList.byteOffset +
+-                  encodedForwardMsgList.byteLength
+-              )
+-            ),
+-        })
++      globalThis.fetch = vi.fn(
++        async () => new Response(new Uint8Array(encodedForwardMsgList))
+       )
+     })
+ 
+--- a/frontend/connection/src/StaticConnection.tsx
++++ b/frontend/connection/src/StaticConnection.tsx
+@@ -16,9 +16,12 @@
+ 
+ import { getLogger } from "loglevel"
+ 
+-import { type ForwardMsg, ForwardMsgList } from "@streamlit/protobuf"
++import { blitnoi, type ForwardMsg, ForwardMsgList } from "@streamlit/protobuf"
+ import { localStorageAvailable } from "@streamlit/utils"
+ 
++import { SessionState } from "./SessionState"
++import type { SessionCallbacks } from "./SessionTransport"
++
+ import { ConnectionState } from "./ConnectionState"
+ import type {
+   ErrorDetails,
+@@ -89,7 +92,33 @@ export async function getProtoResponse(
+       response.status
+     )
+   } else {
+-    return response.arrayBuffer()
++    const limit = 32 * 1024 * 1024
++    if (Number(response.headers.get("content-length") ?? 0) > limit) {
++      await response.body?.cancel()
++      throw new Error("export_snapshot_too_large")
++    }
++    const reader = response.body?.getReader()
++    if (!reader) throw new Error("invalid_export_response")
++    const chunks: Uint8Array[] = []
++    let size = 0
++    try {
++      while (true) {
++        const { done, value } = await reader.read()
++        if (done) break
++        size += value.byteLength
++        if (size > limit) throw new Error("export_snapshot_too_large")
++        chunks.push(value)
++      }
++    } finally {
++      await reader.cancel()
++    }
++    const result = new Uint8Array(size)
++    let offset = 0
++    for (const chunk of chunks) {
++      result.set(chunk, offset)
++      offset += chunk.byteLength
++    }
++    return result.buffer
+   }
+ 
+   return null
+@@ -101,7 +130,8 @@ export async function dispatchAppForwardMessages(
+   staticAppId: string,
+   staticConfigUrl: string,
+   onMessage: OnMessage,
+-  onConnectionError: (message: ErrorDetails) => void
++  onConnectionError: (message: ErrorDetails) => void,
++  sessionCallbacks?: SessionCallbacks
+ ): Promise<void> {
+   const arrayBuffer = await getProtoResponse(staticAppId, staticConfigUrl)
+ 
+@@ -113,6 +143,30 @@ export async function dispatchAppForwardMessages(
+     return
+   }
+ 
++  if (
++    document
++      .querySelector('meta[name="blitnoi-snapshot-format"]')
++      ?.getAttribute("content") === "1"
++  ) {
++    if (!sessionCallbacks || arrayBuffer.byteLength > 32 * 1024 * 1024)
++      throw new Error("invalid_export_snapshot")
++    const snapshot = blitnoi.session.v1.Snapshot.decode(
++      new Uint8Array(arrayBuffer)
++    )
++    if (
++      snapshot.effects.length ||
++      snapshot.outcomes.length ||
++      snapshot.running ||
++      snapshot.runtimeReady ||
++      snapshot.nodes.some(node => node.content?.payloads?.length)
++    )
++      throw new Error("unsafe_export_snapshot")
++    const state = new SessionState()
++    state.replaceSnapshot(snapshot)
++    await sessionCallbacks.state(state, snapshot)
++    return
++  }
++
+   // Transforms our arrayBuffer response into ForwardMsgList protos
+   const forwardMsgList = ForwardMsgList.decode(new Uint8Array(arrayBuffer))
+ 
+@@ -127,7 +181,8 @@ export async function establishStaticConnection(
+   onConnectionStateChange: OnConnectionStateChange,
+   onMessage: OnMessage,
+   onConnectionError: (message: ErrorDetails) => void,
+-  endpoints: StreamlitEndpoints
++  endpoints: StreamlitEndpoints,
++  sessionCallbacks?: SessionCallbacks
+ ): Promise<void> {
+   // Static notebooks are not connected to a server - put into connecting
+   // state until assets fetched/loaded from S3
+@@ -137,12 +192,12 @@ export async function establishStaticConnection(
+   const staticConfigUrl = await getStaticConfig()
+   endpoints.setStaticConfigUrl(staticConfigUrl)
+ 
+-  // eslint-disable-next-line @typescript-eslint/no-floating-promises -- TODO: Fix this
+-  dispatchAppForwardMessages(
++  await dispatchAppForwardMessages(
+     staticAppId,
+     staticConfigUrl,
+     onMessage,
+-    onConnectionError
++    onConnectionError,
++    sessionCallbacks
+   )
+ 
+   // Once protos are fetched & dispatched, we are connected
+--- a/frontend/connection/src/WebsocketConnection.tsx
++++ b/frontend/connection/src/WebsocketConnection.tsx
+@@ -23,6 +23,7 @@ import {
+   notNullOrUndefined,
+ } from "@streamlit/utils"
+ 
++import { SessionTransport, type SessionCallbacks } from "./SessionTransport"
+ import { ConnectionState } from "./ConnectionState"
+ import {
+   PING_MAXIMUM_RETRY_PERIOD_MS,
+@@ -56,6 +57,9 @@ import {
+ } from "./websocketCloseDiagnostics"
+ 
+ export interface Args {
++  sessionCallbacks?: SessionCallbacks
++  sessionEnabled?: () => boolean
++
+   /** The application's SessionInfo instance */
+   getLastSessionId: () => string | undefined
+ 
+@@ -176,6 +180,11 @@ const LOG = getLogger("WebsocketConnection")
+  */
+ export class WebsocketConnection {
+   private readonly args: Args
++  private sessionTransport?: SessionTransport
++
++  get session(): SessionTransport | undefined {
++    return this.sessionTransport
++  }
+ 
+   /**
+    * ForwardMessages get passed through this cache. This gets initialized
+@@ -331,6 +340,7 @@ export class WebsocketConnection {
+         break
+ 
+       case ConnectionState.DISCONNECTED_FOREVER:
++        this.sessionTransport?.destroy()
+         this.closeConnection()
+         break
+ 
+@@ -659,7 +669,11 @@ export class WebsocketConnection {
+       // NOTE: We have to set the auth token to some arbitrary placeholder if
+       // not provided since the empty string is an invalid protocol option.
+       hostAuthToken ?? xsrfCookie ?? "PLACEHOLDER_AUTH_TOKEN",
+-      ...(lastSessionId ? [lastSessionId] : []),
++      ...(this.sessionTransport
++        ? this.sessionTransport.credentials
++        : lastSessionId
++          ? [lastSessionId]
++          : []),
+     ]
+   }
+ 
+@@ -667,9 +681,11 @@ export class WebsocketConnection {
+     // Capture the index this socket is built from so that, once connected, we
+     // pin to it even if a background ping overwrites this.uriIndex in between.
+     this.socketUriIndex = this.uriIndex
++    const sessionEnabled =
++      this.args.sessionCallbacks && (this.args.sessionEnabled?.() ?? true)
+     const uri = buildWsUri(
+       this.args.baseUriPartsList[this.socketUriIndex],
+-      WEBSOCKET_STREAM_PATH
++      sessionEnabled ? "_blitnoi/session" : WEBSOCKET_STREAM_PATH
+     )
+ 
+     if (notNullOrUndefined(this.websocket)) {
+@@ -692,8 +708,32 @@ export class WebsocketConnection {
+     // when Sec-WebSocket-Protocol is set, many clients expect the server to
+     // respond with a selected subprotocol to use. We don't want that reply to
+     // contain sensitive data, so we just hard-code it to "streamlit".
++    if (
++      sessionEnabled &&
++      this.args.sessionCallbacks &&
++      !this.sessionTransport
++    ) {
++      const callbacks = this.args.sessionCallbacks
++      const base = new URL(this.args.baseUriPartsList[this.socketUriIndex])
++      if (!base.pathname.endsWith("/")) base.pathname += "/"
++      this.sessionTransport = new SessionTransport(base.href, {
++        ...callbacks,
++        welcome: welcome => {
++          callbacks.welcome(welcome)
++          this.stepFsm("CONNECTION_SUCCEEDED")
++        },
++        failed: code => {
++          callbacks.failed(code)
++          this.stepFsm("FATAL_ERROR", `Session protocol: ${code}`)
++        },
++      })
++      await this.sessionTransport.prepare()
++    }
+     const sessionTokens = await this.getSessionTokens()
+-    this.websocket = new WebSocket(uri, ["streamlit", ...sessionTokens])
++    this.websocket = new WebSocket(uri, [
++      this.sessionTransport ? "blitnoi.session.v1" : "streamlit",
++      ...sessionTokens,
++    ])
+     this.websocket.binaryType = "arraybuffer"
+ 
+     this.setConnectionTimeout(uri)
+@@ -723,7 +763,11 @@ export class WebsocketConnection {
+     this.websocket.addEventListener("open", () => {
+       if (checkWebsocket()) {
+         LOG.info("WebSocket onopen")
+-        this.stepFsm("CONNECTION_SUCCEEDED")
++        if (this.sessionTransport) {
++          this.sessionTransport.open(bytes =>
++            localWebsocket.send(bytes as Uint8Array<ArrayBuffer>)
++          )
++        } else this.stepFsm("CONNECTION_SUCCEEDED")
+       }
+     })
+ 
+@@ -786,7 +830,10 @@ export class WebsocketConnection {
+         return
+       }
+ 
+-      if (websocket.readyState === 0 /* CONNECTING */) {
++      if (
++        websocket.readyState === 0 /* CONNECTING */ ||
++        (this.sessionTransport && this.state === ConnectionState.CONNECTING)
++      ) {
+         LOG.info(`Client error: ${uri} timed out`)
+         this.args.sendClientError(
+           "Websocket connection timed out",
+@@ -801,6 +848,7 @@ export class WebsocketConnection {
+   }
+ 
+   private closeConnection(): void {
++    this.sessionTransport?.close()
+     // Need to make sure the websocket is closed in the same function that
+     // cancels the connection timer. Otherwise, due to javascript's concurrency
+     // model, when the onclose event fires it can get handled in between the
+@@ -831,6 +879,10 @@ export class WebsocketConnection {
+    * wire.
+    */
+   public sendMessage(obj: BackMsg.$Properties): void {
++    if (this.sessionTransport) {
++      this.sessionTransport.send(obj)
++      return
++    }
+     if (!this.websocket) {
+       return
+     }
+@@ -865,6 +917,10 @@ export class WebsocketConnection {
+   }
+ 
+   private async handleMessage(data: ArrayBuffer): Promise<void> {
++    if (this.sessionTransport) {
++      await this.sessionTransport.receive(data)
++      return
++    }
+     // Assign this message an index.
+     const messageIndex = this.nextMessageIndex
+     this.nextMessageIndex += 1
+--- a/frontend/connection/src/index.ts
++++ b/frontend/connection/src/index.ts
+@@ -21,3 +21,26 @@ export { DefaultStreamlitEndpoints } from "./DefaultStreamlitEndpoints"
+ export { mockEndpoints } from "./testUtils"
+ export * from "./types"
+ export { isHostConfigBypassEnabled, parseUriIntoBaseParts } from "./utils"
++
++// Blitnoi session protocol boundary.
++export {
++  SessionState,
++  SnapshotStaging,
++  integer,
++  sameRevision,
++  contentHash,
++} from "./SessionState"
++export type {
++  SessionNode,
++  SessionRevision,
++  SessionOperation,
++  AppliedSessionUpdate,
++} from "./SessionState"
++export { SessionPayloads, SessionHashWorker } from "./SessionPayloads"
++export type { PayloadScope, PayloadLease } from "./SessionPayloads"
++
++export { SessionTransport } from "./SessionTransport"
++export type { SessionCallbacks } from "./SessionTransport"
++
++export { browserStorage } from "./BrowserStorage"
++export { translate, setBuiltinTexts } from "./BuiltinTexts"
+--- a/frontend/connection/tsconfig.json
++++ b/frontend/connection/tsconfig.json
+@@ -1,5 +1,8 @@
+ {
+   "root": true,
+   "extends": "@streamlit/typescript-config/base.tsconfig.json",
+-  "include": ["src/**/*", "../test-globals.d.ts", "../vitest-jest-dom.d.ts"]
++  "include": ["src/**/*", "../test-globals.d.ts", "../vitest-jest-dom.d.ts"],
++  "compilerOptions": {
++    "target": "es2020"
++  }
+ }
+--- a/frontend/connection/vite.config.ts
++++ b/frontend/connection/vite.config.ts
+@@ -43,7 +43,7 @@ export default defineConfig({
+       name: "@streamlit/connection",
+       fileName: format => `streamlit-connection.${format}.js`,
+       // For development, only build es format since that is what Streamlit uses
+-      formats: DEV_WATCH ? ["es"] : ["es", "umd", "cjs"],
++      formats: ["es"],
+     },
+     rolldownOptions: {
+       input: "src/index.ts",
+--- a/frontend/lib/src/WidgetStateManager.test.ts
++++ b/frontend/lib/src/WidgetStateManager.test.ts
+@@ -924,6 +924,68 @@ describe("Widget State Manager", () => {
+       )
+     })
+ 
++    it("skips the validators for a button with skip_validation", () => {
++      const formId = "mockFormId"
++      widgetMgr.addSubmitButton(
++        formId,
++        new ButtonProto({ id: "submitButton" })
++      )
++      const cancelButton = new ButtonProto({
++        id: "cancelButton",
++        formId,
++        blitnoiSkipValidation: true,
++      })
++      widgetMgr.addSubmitButton(formId, cancelButton)
++
++      const validator = vi.fn(() => false)
++      widgetMgr.addFormSubmitValidator(formId, "widget1", validator)
++
++      expect(widgetMgr.submitForm(formId, undefined, cancelButton)).toBe(true)
++
++      expect(validator).not.toHaveBeenCalled()
++      expect(sendBackMsg).toHaveBeenCalledWith(
++        { widgets: [{ id: "cancelButton", triggerValue: true }] },
++        undefined,
++        undefined,
++        undefined
++      )
++    })
++
++    it("skips the validators on Enter when the first button has skip_validation", () => {
++      const formId = "mockFormId"
++      widgetMgr.addSubmitButton(
++        formId,
++        new ButtonProto({ id: "cancelButton", blitnoiSkipValidation: true })
++      )
++      widgetMgr.addSubmitButton(
++        formId,
++        new ButtonProto({ id: "submitButton" })
++      )
++
++      const validator = vi.fn(() => false)
++      widgetMgr.addFormSubmitValidator(formId, "widget1", validator)
++
++      expect(widgetMgr.submitForm(formId, undefined)).toBe(true)
++      expect(validator).not.toHaveBeenCalled()
++    })
++
++    it("runs the validators for a button without skip_validation", () => {
++      const formId = "mockFormId"
++      const submitButton = new ButtonProto({ id: "submitButton", formId })
++      widgetMgr.addSubmitButton(formId, submitButton)
++      widgetMgr.addSubmitButton(
++        formId,
++        new ButtonProto({ id: "cancelButton", blitnoiSkipValidation: true })
++      )
++
++      const validator = vi.fn(() => false)
++      widgetMgr.addFormSubmitValidator(formId, "widget1", validator)
++
++      expect(widgetMgr.submitForm(formId, undefined, submitButton)).toBe(false)
++      expect(validator).toHaveBeenCalledTimes(1)
++      expect(sendBackMsg).not.toHaveBeenCalled()
++    })
++
+     it("does not run a validator after it is removed", () => {
+       const formId = "mockFormId"
+       widgetMgr.addSubmitButton(
+--- a/frontend/lib/src/WidgetStateManager.ts
++++ b/frontend/lib/src/WidgetStateManager.ts
+@@ -1,3 +1,4 @@
++import { postTask } from "~lib/util/InteractionTasks"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -300,6 +301,39 @@ export class WidgetStateManager {
+ 
+   // Top-level widget state dictionary.
+   private readonly widgetStates = new WidgetStateDict()
++  private readonly sessionNulls = new Set<string>()
++
++  /** Seed a restored document before widgets mount. Existing local edits win
++   * on a reconnect, and transient triggers must never be restored as inputs.
++   */
++  public restoreSessionWidgets(snapshot: WidgetStates.$Properties): void {
++    for (const value of snapshot.widgets ?? []) {
++      const state = WidgetState.create(value)
++      if (
++        !state.id ||
++        this.widgetStates.getState(state.id) ||
++        [
++          "triggerValue",
++          "stringTriggerValue",
++          "chatInputValue",
++          "jsonTriggerValue",
++        ].includes(state.value ?? "")
++      )
++        continue
++      Object.assign(this.widgetStates.createState(state.id), state)
++      if (!state.value) this.sessionNulls.add(state.id)
++    }
++  }
++
++  public hasSessionNull(widget: { id?: string; formId: string }): boolean {
++    if (!widget.id || !this.sessionNulls.has(widget.id)) return false
++    const state = this.getWidgetState({ id: widget.id, formId: widget.formId })
++    return state !== undefined && !state.value
++  }
++
++  public clearForm(formId: string): void {
++    this.getOrCreateFormState(formId).formCleared.emit()
++  }
+ 
+   // Internal state for each form we're managing.
+   private readonly forms = new Map<string, FormState>()
+@@ -433,18 +467,9 @@ export class WidgetStateManager {
+ 
+     const form = this.getOrCreateFormState(formId)
+ 
+-    // Run every registered validator (don't short-circuit) so that all invalid
+-    // fields can surface their error state, then abort the submit if any failed.
+-    const validationResults = Array.from(form.submitValidators.values()).map(
+-      validator => validator()
+-    )
+-    if (validationResults.some(passed => !passed)) {
+-      return false
+-    }
+-
+     const submitButtons = this.formsData.submitButtons.get(formId)
+ 
+-    let selectedSubmitButton
++    let selectedSubmitButton: WidgetInfo | undefined
+ 
+     if (actualSubmitButton !== undefined) {
+       selectedSubmitButton = actualSubmitButton
+@@ -455,6 +480,24 @@ export class WidgetStateManager {
+       selectedSubmitButton = submitButtons[0]
+     }
+ 
++    // A submit button with Blitnoi's `skip_validation` submits without the
++    // checks, as the server runs none of the form's rules for it
++    // (docs/specs/speci_issue_7165.md, FR-4 and §11).
++    const skipsValidation =
++      (selectedSubmitButton as SubmitButtonProto | undefined)
++        ?.blitnoiSkipValidation === true
++
++    // Run every registered validator (don't short-circuit) so that all invalid
++    // fields can surface their error state, then abort the submit if any failed.
++    const validationResults = skipsValidation
++      ? []
++      : Array.from(form.submitValidators.values()).map(validator =>
++          validator()
++        )
++    if (validationResults.some(passed => !passed)) {
++      return false
++    }
++
+     if (selectedSubmitButton) {
+       this.createWidgetState(selectedSubmitButton, {
+         fromUser: true,
+@@ -957,6 +1000,8 @@ export class WidgetStateManager {
+         ? activeIds
+         : new Set([...activeIds, ...this.pendingTriggerIds])
+ 
++    for (const id of this.sessionNulls)
++      if (!retainedIds.has(id)) this.sessionNulls.delete(id)
+     this.widgetStates.removeInactive(retainedIds)
+     this.forms.forEach(form => form.widgetStates.removeInactive(retainedIds))
+     this.elementStates.forEach((_, elementId) => {
+@@ -1002,6 +1047,7 @@ export class WidgetStateManager {
+    * Remove the WidgetState proto with the given id, if it exists
+    */
+   private deleteWidgetState(widgetId: string): void {
++    this.sessionNulls.delete(widgetId)
+     this.widgetStates.deleteState(widgetId)
+   }
+ 
+@@ -1202,7 +1248,7 @@ export class WidgetStateManager {
+     this.flushScheduled = true
+ 
+     // eslint-disable-next-line no-restricted-globals -- Batching widget flushes is non-React scheduling logic.
+-    setTimeout(() => {
++    postTask(() => {
+       // Send a *single* widgets update containing **all** pending updates.
+       this.sendUpdateWidgetsMessage(this.scheduledFragmentId)
+ 
+@@ -1218,7 +1264,7 @@ export class WidgetStateManager {
+       this.flushScheduled = false
+       this.scheduledFragmentId = undefined
+       this.hasFragmentIdConflict = false
+-    }, 0)
++    })
+   }
+ 
+   // Query Param Binding Methods
+--- a/frontend/lib/src/index.ts
++++ b/frontend/lib/src/index.ts
+@@ -243,3 +243,9 @@ export {
+ } from "./util/utils"
+ export { createFormsData, WidgetStateManager } from "./WidgetStateManager"
+ export type { FormsData } from "./WidgetStateManager"
++
++export { SessionRenderTree } from "./render-tree/SessionRenderTree"
++
++export { postTask, cancelTask } from "./util/InteractionTasks"
++
++export { focusFirst } from "./util/BlitnoiRules"
+--- /dev/null
++++ b/frontend/lib/src/render-tree/SessionRenderTree.test.ts
+@@ -0,0 +1,146 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++import { Element, Transient, blitnoi } from "@streamlit/protobuf"
++import { SessionState } from "@streamlit/connection"
++import { SessionRenderTree } from "./SessionRenderTree"
++import { ElementNode } from "./ElementNode"
++import { TransientNode } from "./TransientNode"
++
++const revision = (
++  version: number
++): blitnoi.session.v1.Revision.$Properties => ({ epoch: "epoch", version })
++const content = (body: string): Uint8Array =>
++  Element.encode({ markdown: { body } }).finish()
++const node = (
++  key: number,
++  path: number[]
++): blitnoi.session.v1.Node.$Properties => ({
++  key,
++  path,
++  generation: 1,
++  runId: "first",
++  activeScriptHash: "main",
++  content: { kind: 0, data: content("same"), hash: "same" },
++})
++
++it("preserves element payloads and untouched root branches across keeps", () => {
++  const state = new SessionState()
++  state.replaceSnapshot({
++    protocolVersion: 1,
++    revision: revision(1),
++    nodes: [node(1, [0, 0]), node(2, [1, 0])],
++  })
++  const renderer = new SessionRenderTree()
++  renderer.setRun("main", "first")
++  const before = renderer.snapshot(state)
++  const changed = state.apply({
++    baseVersion: 1,
++    revision: revision(2),
++    operations: [
++      { keep: { keys: [1], runId: "second", activeScriptHash: "main" } },
++    ],
++  })
++  renderer.setRun("main", "second")
++  const after = renderer.apply(state, changed)
++  expect(after.sidebar).toBe(before.sidebar)
++  expect((after.main.children[0] as ElementNode).element).toBe(
++    (before.main.children[0] as ElementNode).element
++  )
++  expect(after.main.children[0].scriptRunId).toBe("second")
++})
++
++it("removes only explicit keys and follows server path compaction", () => {
++  const state = new SessionState()
++  state.replaceSnapshot({
++    protocolVersion: 1,
++    revision: revision(1),
++    nodes: [node(1, [0, 0]), node(2, [0, 1])],
++  })
++  const renderer = new SessionRenderTree()
++  renderer.snapshot(state)
++  const changed = state.apply({
++    baseVersion: 1,
++    revision: revision(2),
++    operations: [
++      { remove: { keys: [1] } },
++      { relocate: { key: 2, path: [0, 0] } },
++    ],
++  })
++  const after = renderer.apply(state, changed)
++  expect(after.main.children).toHaveLength(1)
++  expect((after.main.children[0] as ElementNode).metadata.deltaPath).toEqual([
++    0, 0,
++  ])
++})
++
++it("retains a transient anchor until the server removes it", () => {
++  const state = new SessionState()
++  state.replaceSnapshot({
++    protocolVersion: 1,
++    revision: revision(1),
++    nodes: [node(1, [0, 0])],
++  })
++  const renderer = new SessionRenderTree()
++  const before = renderer.snapshot(state)
++  const changed = state.apply({
++    baseVersion: 1,
++    revision: revision(2),
++    operations: [
++      {
++        transients: {
++          key: 1,
++          path: [0, 0],
++          runId: "second",
++          elements: Transient.encode({
++            elements: [{ markdown: { body: "spinner" } }],
++          }).finish(),
++        },
++      },
++    ],
++  })
++  const after = renderer.apply(state, changed)
++  const transient = after.main.children[0] as TransientNode
++  expect(transient).toBeInstanceOf(TransientNode)
++  expect((transient.anchor as ElementNode).element).toBe(
++    (before.main.children[0] as ElementNode).element
++  )
++  expect(transient.transientNodes).toHaveLength(1)
++})
++
++it("discards a late payload from an old generation or epoch", () => {
++  const state = new SessionState()
++  const original = {
++    ...node(1, [0, 0]),
++    content: {
++      kind: 0,
++      hash: "external",
++      payloads: [
++        { hash: "external", size: 10, url: "_blitnoi/blob/epoch/external" },
++      ],
++    },
++  }
++  state.replaceSnapshot({
++    protocolVersion: 1,
++    revision: revision(1),
++    nodes: [original],
++  })
++  const renderer = new SessionRenderTree()
++  renderer.snapshot(state)
++  renderer.apply(
++    state,
++    state.apply({
++      baseVersion: 1,
++      revision: revision(2),
++      operations: [{ replace: { ...original, generation: 2 } }],
++    })
++  )
++  expect(
++    renderer.hydrate(state, "1", "epoch", "1", content("old"))
++  ).toBeUndefined()
++  expect(
++    renderer.hydrate(state, "1", "previous epoch", "2", content("old"))
++  ).toBeUndefined()
++  const after = renderer.hydrate(state, "1", "epoch", "2", content("new"))
++  expect((after?.main.children[0] as ElementNode).element.markdown?.body).toBe(
++    "new"
++  )
++})
+--- /dev/null
++++ b/frontend/lib/src/render-tree/SessionRenderTree.ts
+@@ -0,0 +1,311 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++import {
++  Block,
++  Element,
++  ForwardMsgMetadata,
++  Transient,
++  type Logo,
++} from "@streamlit/protobuf"
++import {
++  integer,
++  type AppliedSessionUpdate,
++  type SessionNode,
++  type SessionState,
++} from "@streamlit/connection"
++import { makeElementWithInfoText } from "~lib/util/utils"
++import { AppRoot } from "./AppRoot"
++import { type AppNode } from "./AppNode.interface"
++import { BlockNode } from "./BlockNode"
++import { ElementNode } from "./ElementNode"
++import { TransientNode } from "./TransientNode"
++
++interface Decoded {
++  generation: string
++  element?: Element
++  block?: Block
++  failed?: boolean
++  transients: Uint8Array
++  transientElements: Element[]
++}
++
++/** Builds immutable renderer nodes from authoritative server operations.
++ * Reuses unchanged subtrees and element objects. No component knows this wire
++ * format, and the browser never infers stale-element removal from a run ID.
++ */
++export class SessionRenderTree {
++  private readonly paths = new Map<string, number[]>()
++  private readonly children = new Map<string, Map<number, string>>()
++  private readonly decoded = new Map<string, Decoded>()
++  private readonly rendered = new Map<string, AppNode>()
++  private readonly roots: BlockNode[] = []
++  private mainScriptHash = ""
++  private runId = ""
++  private logo: Logo | null = null
++
++  setRun(mainScriptHash: string, runId: string): void {
++    this.mainScriptHash = mainScriptHash
++    this.runId = runId
++  }
++  setLogo(logo: Logo | null): void {
++    this.logo = logo
++  }
++
++  reset(): void {
++    this.paths.clear()
++    this.children.clear()
++    this.decoded.clear()
++    this.rendered.clear()
++    this.roots.length = 0
++  }
++
++  apply(model: SessionState, update: AppliedSessionUpdate): AppRoot {
++    const dirty = new Set<string>()
++    const dirtyRoots = new Set<number>()
++    const invalidate = (path: number[]): void => {
++      dirtyRoots.add(path[0])
++      for (let depth = 2; depth <= path.length; depth++)
++        dirty.add(path.slice(0, depth).join("/"))
++    }
++    for (const key of [...update.removed, ...update.changed]) {
++      const previous = this.paths.get(key)
++      if (previous) {
++        invalidate(previous)
++        this.children
++          .get(previous.slice(0, -1).join("/"))
++          ?.delete(previous[previous.length - 1])
++        this.paths.delete(key)
++      }
++    }
++    for (const key of update.removed) {
++      this.decoded.delete(key)
++      this.rendered.delete(key)
++    }
++    for (const key of update.changed) {
++      const node = model.nodes.get(key)
++      if (!node) continue
++      this.paths.set(key, node.path)
++      const parent = node.path.slice(0, -1).join("/")
++      let children = this.children.get(parent)
++      if (!children) {
++        children = new Map()
++        this.children.set(parent, children)
++      }
++      children.set(node.path[node.path.length - 1], key)
++      invalidate(node.path)
++    }
++    for (const [parent, children] of this.children)
++      if (children.size === 0) this.children.delete(parent)
++    const renderChildren = (path: string): AppNode[] => {
++      const children = [...(this.children.get(path)?.entries() ?? [])].sort(
++        ([a], [b]) => a - b
++      )
++      return children.map(([, key]) => render(key))
++    }
++    const render = (key: string): AppNode => {
++      const node = model.nodes.get(key)
++      if (!node) throw new Error("missing_node")
++      const path = node.path.join("/")
++      const previous = this.rendered.get(key)
++      if (previous && !dirty.has(path)) return previous
++      const decoded = this.decode(key, node)
++      let anchor: AppNode | undefined
++      if (node.content) {
++        if (node.content.kind === 1) {
++          anchor = new BlockNode(
++            node.activeScriptHash,
++            decoded.failed
++              ? [
++                  new ElementNode(
++                    decoded.element!,
++                    ForwardMsgMetadata.create({ deltaPath: node.path }),
++                    node.runId,
++                    node.activeScriptHash
++                  ),
++                ]
++              : renderChildren(path),
++            decoded.block ?? Block.create({}),
++            node.runId,
++            node.fragmentId
++          )
++        } else {
++          anchor = new ElementNode(
++            decoded.element ?? makeElementWithInfoText("Loading..."),
++            ForwardMsgMetadata.create({
++              deltaPath: node.path,
++              activeScriptHash: node.activeScriptHash,
++            }),
++            node.runId,
++            node.activeScriptHash,
++            node.fragmentId,
++            node.content.hash ?? undefined
++          )
++        }
++      }
++      let rendered = anchor
++      if (decoded.transientElements.length > 0) {
++        rendered = new TransientNode(
++          node.transientRunId,
++          anchor,
++          decoded.transientElements.map(
++            element =>
++              new ElementNode(
++                element,
++                ForwardMsgMetadata.create({
++                  deltaPath: node.path,
++                  activeScriptHash: node.transientActiveScriptHash,
++                }),
++                node.transientRunId,
++                node.transientActiveScriptHash,
++                node.transientFragmentId
++              )
++          )
++        )
++      }
++      if (!rendered) {
++        rendered = new ElementNode(
++          Element.create({ empty: {} }),
++          ForwardMsgMetadata.create({ deltaPath: node.path }),
++          node.runId,
++          node.activeScriptHash
++        )
++      }
++      this.rendered.set(key, rendered)
++      return rendered
++    }
++    for (let index = 0; index < 4; index++) {
++      if (!this.roots[index] || dirtyRoots.has(index)) {
++        this.roots[index] = new BlockNode(
++          this.mainScriptHash,
++          renderChildren(String(index)),
++          Block.create({ allowEmpty: true }),
++          this.runId
++        )
++      }
++    }
++    let root = new AppRoot(
++      this.mainScriptHash,
++      new BlockNode(this.mainScriptHash, [...this.roots])
++    )
++    if (this.logo)
++      root = root.appRootWithLogo(this.logo, {
++        activeScriptHash: this.mainScriptHash,
++        scriptRunId: this.runId,
++      })
++    return root
++  }
++
++  snapshot(model: SessionState): AppRoot {
++    this.reset()
++    return this.apply(model, {
++      changed: new Set(model.nodes.keys()),
++      removed: new Set(),
++      operations: [],
++    })
++  }
++
++  /** A late fetch may never overwrite another generation, page or epoch. */
++  hydrate(
++    model: SessionState,
++    key: string,
++    epoch: string,
++    generation: string,
++    bytes: Uint8Array
++  ): AppRoot | undefined {
++    const node = model.nodes.get(key)
++    if (
++      !node ||
++      model.revision.epoch !== epoch ||
++      integer(node.generation).toString() !== generation
++    )
++      return undefined
++    const decoded = this.decode(key, node)
++    decoded.failed = false
++    if (node.content?.kind === 1) decoded.block = Block.decode(bytes)
++    else decoded.element = Element.decode(bytes)
++    return this.apply(model, {
++      changed: new Set([key]),
++      removed: new Set(),
++      operations: [],
++    })
++  }
++
++  failed(
++    model: SessionState,
++    key: string,
++    epoch: string,
++    generation: string
++  ): AppRoot | undefined {
++    const node = model.nodes.get(key)
++    if (
++      !node ||
++      model.revision.epoch !== epoch ||
++      integer(node.generation).toString() !== generation
++    )
++      return undefined
++    const decoded = this.decode(key, node)
++    decoded.failed = true
++    decoded.element = makeElementWithInfoText(
++      "Content unavailable. Check your connection or reload the page."
++    )
++    return this.apply(model, {
++      changed: new Set([key]),
++      removed: new Set(),
++      operations: [],
++    })
++  }
++
++  /** One-shot payloads are never installed in the replicated snapshot. The
++   * stock widget effects consume this fresh object once, after React commits.
++   */
++  effect(model: SessionState, effect: SessionNode): AppRoot | undefined {
++    const key = integer(effect.key).toString()
++    const current = model.nodes.get(key)
++    if (!current || integer(current.generation) !== integer(effect.generation))
++      return undefined
++    const decoded = this.decode(key, current)
++    if (effect.content?.kind === 1)
++      decoded.block = Block.decode(effect.content.data ?? new Uint8Array())
++    else
++      decoded.element = Element.decode(
++        effect.content?.data ?? new Uint8Array()
++      )
++    return this.apply(model, {
++      changed: new Set([key]),
++      removed: new Set(),
++      operations: [],
++    })
++  }
++
++  private decode(key: string, node: SessionNode): Decoded {
++    const generation = integer(node.generation).toString()
++    let decoded = this.decoded.get(key)
++    if (!decoded || decoded.generation !== generation) {
++      const previous = decoded
++      decoded = {
++        generation,
++        element: node.content?.payloads?.length
++          ? previous?.element
++          : undefined,
++        block: node.content?.payloads?.length ? previous?.block : undefined,
++        transients: new Uint8Array(),
++        transientElements: [],
++      }
++      const content = node.content
++      if (content && !content.payloads?.length) {
++        if (content.kind === 1)
++          decoded.block = Block.decode(content.data ?? new Uint8Array())
++        else decoded.element = Element.decode(content.data ?? new Uint8Array())
++      }
++      this.decoded.set(key, decoded)
++    }
++    if (decoded.transients !== node.transients) {
++      decoded.transients = node.transients
++      decoded.transientElements = node.transients.length
++        ? Transient.decode(node.transients).elements.map(element =>
++            Element.create(element)
++          )
++        : []
++    }
++    return decoded
++  }
++}
+--- /dev/null
++++ b/frontend/lib/src/render-tree/SessionWidgets.test.tsx
+@@ -0,0 +1,27 @@
++import { screen } from "@testing-library/react"
++import { TextInput as Proto } from "@streamlit/protobuf"
++import TextInput from "~lib/components/widgets/TextInput/TextInput"
++import { render } from "~lib/test_util"
++import { WidgetStateManager } from "~lib/WidgetStateManager"
++
++describe("session widget restoration", () => {
++  it("restores an explicit null instead of the widget's original default", () => {
++    const widgetMgr = new WidgetStateManager({
++      sendRerunBackMsg: vi.fn(),
++      formsDataChanged: vi.fn(),
++    })
++    widgetMgr.restoreSessionWidgets({ widgets: [{ id: "name" }] })
++    render(
++      <TextInput
++        element={Proto.create({
++          id: "name",
++          label: "Name",
++          default: "Initial",
++        })}
++        widgetMgr={widgetMgr}
++        disabled={false}
++      />
++    )
++    expect(screen.getByRole("textbox")).toHaveValue("")
++  })
++})
+--- a/frontend/typescript-config/base.tsconfig.json
++++ b/frontend/typescript-config/base.tsconfig.json
+@@ -20,7 +20,7 @@
+     "resolveJsonModule": true,
+     "skipLibCheck": true,
+     "strict": true,
+-    "target": "es6",
++    "target": "es2020",
+     "types": ["vite/client", "vitest/globals", "@testing-library/jest-dom"]
+   }
+ }
+--- a/frontend/yarn.lock
++++ b/frontend/yarn.lock
+@@ -2407,6 +2407,13 @@ __metadata:
+   languageName: node
+   linkType: hard
+ 
++"@noble/hashes@npm:2.0.1":
++  version: 2.0.1
++  resolution: "@noble/hashes@npm:2.0.1"
++  checksum: 10c0/e81769ce21c3b1c80141a3b99bd001f17edea09879aa936692ae39525477386d696101cd573928a304806efb2b9fa751e1dd83241c67d0c84d30091e85c79bdb
++  languageName: node
++  linkType: hard
++
+ "@nodable/entities@npm:^3.1.0":
+   version: 3.1.0
+   resolution: "@nodable/entities@npm:3.1.0"
+@@ -3639,6 +3646,7 @@ __metadata:
+   version: 0.0.0-use.local
+   resolution: "@streamlit/connection@workspace:connection"
+   dependencies:
++    "@noble/hashes": "npm:2.0.1"
+     "@streamlit/protobuf": "workspace:^"
+     "@streamlit/utils": "workspace:^"
+     axios: "npm:^1.21.1"

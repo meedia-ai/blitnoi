@@ -1,0 +1,712 @@
+--- a/frontend/lib/src/components/core/Block/Block.tsx
++++ b/frontend/lib/src/components/core/Block/Block.tsx
+@@ -131,10 +131,14 @@ const ChildRenderer = (props: BlockPropsWithoutWidth): ReactNode => {
+             {...blockProps}
+           />
+         ))
+-      const keys = slotKeys(node.slots)
+-      return node.slots.map((slot, index) => (
+-        <SlotRenderer key={keys[index]} slot={slot} {...blockProps} />
+-      ))
++      const slots = node.renderSlots
++      const keys = slotKeys(slots)
++      return slots.map((slot, index) => {
++        const key = keys[index]
++        return key === undefined ? null : (
++          <SlotRenderer key={key} slot={slot} {...blockProps} />
++        )
++      })
+     }
+     return RenderNodeVisitor.collectReactElements(blockProps)
+   }, [
+--- a/frontend/lib/src/components/core/Block/SlotRenderer.test.tsx
++++ b/frontend/lib/src/components/core/Block/SlotRenderer.test.tsx
+@@ -5,6 +5,7 @@ import { Block as BlockProto } from "@streamlit/protobuf"
+ 
+ import { mockEndpoints } from "~lib/mocks/mocks"
+ import type { ElementNode } from "~lib/render-tree/ElementNode"
++import type { RetainedElement } from "~lib/render-tree/elementRetention"
+ import { SessionBlockNode } from "~lib/render-tree/SessionBlockNode"
+ import { FAKE_SCRIPT_HASH, text, textInput } from "~lib/render-tree/test-utils"
+ import { ScriptRunState } from "~lib/ScriptRunState"
+@@ -111,6 +112,92 @@ describe("a session block's slots", () => {
+     expect(screen.getByRole("textbox")).toBe(input)
+   })
+ 
++  it("keeps a displaced widget mounted, hidden, until a later position takes it back", async () => {
++    // The tree's projection of a rerun that inserts output above a widget:
++    // the notice replaces the widget's node in place, the block keeps the
++    // widget as a retained element, and the widget's next node takes it
++    // back under the same React key.
++    const reactKeys = new Map<string, string>()
++    const widgetMgr = new WidgetStateManager({
++      sendRerunBackMsg: vi.fn(),
++      formsDataChanged: vi.fn(),
++    })
++    const wrapper = (node: SessionBlockNode): React.ReactElement => (
++      <ContainerContentsWrapper
++        node={node}
++        endpoints={mockEndpoints()}
++        widgetMgr={widgetMgr}
++        widgetsDisabled={false}
++        uploadClient={{} as never}
++        componentRegistry={{} as never}
++        height="auto"
++        isRoot={true}
++      />
++    )
++    const make = (
++      children: ElementNode[],
++      keys: string[],
++      retained: RetainedElement[] = []
++    ): SessionBlockNode =>
++      new SessionBlockNode(
++        FAKE_SCRIPT_HASH,
++        children,
++        keys,
++        new BlockProto({ allowEmpty: true }),
++        undefined,
++        undefined,
++        new Set(),
++        reactKeys,
++        retained
++      )
++    const widget = textInput("Widget", "widget")
++    const id = "$$ID-widget-key"
++    const { rerender } = renderWithContexts(
++      wrapper(make([widget, text("after")], ["1", "2"])),
++      { scriptRunContext: { scriptRunState: ScriptRunState.RUNNING } }
++    )
++    const input = await screen.findByRole("textbox")
++    reactKeys.delete("1")
++    rerender(
++      wrapper(
++        make(
++          [text("notice"), text("after")],
++          ["1", "2"],
++          [{ node: widget, id, before: 1 }]
++        )
++      )
++    )
++    expect(await screen.findByText("notice")).toBeInTheDocument()
++    expect(screen.getByRole("textbox", { hidden: true })).toBe(input)
++    expect(
++      input.closest("[data-testid='stElementContainer']")
++    ).toHaveAttribute("data-retained", "true")
++    reactKeys.set("3", id)
++    rerender(
++      wrapper(
++        make(
++          [text("notice"), textInput("Widget", "widget"), text("after")],
++          ["1", "3", "2"]
++        )
++      )
++    )
++    expect(screen.getByRole("textbox")).toBe(input)
++    expect(
++      input.closest("[data-testid='stElementContainer']")
++    ).not.toHaveAttribute("data-retained")
++    // A retained element whose ID a position before it holds is not
++    // rendered twice.
++    expect(
++      slotKeys(
++        make(
++          [textInput("Widget", "widget")],
++          ["3"],
++          [{ node: widget, id, before: 1 }]
++        ).renderSlots
++      )
++    ).toEqual([id, undefined])
++  })
++
+   it("keys a position by its element's ID, or by its node's key, once for the node's life", () => {
+     const reactKeys = new Map<string, string>()
+     const make = (children: ElementNode[], keys: string[]): SessionBlockNode =>
+--- a/frontend/lib/src/components/core/Block/SlotRenderer.tsx
++++ b/frontend/lib/src/components/core/Block/SlotRenderer.tsx
+@@ -48,9 +48,14 @@ function SlotRenderer(props: SlotRendererProps): ReactElement {
+       uploadClient,
+       componentRegistry,
+     })
+-    current.accept(visitor)
++    // A retained element renders hidden under its element ID, as the stock
++    // visitor renders it, so that it keeps its component when a later
++    // position of this block takes it back.
++    if (slot.retained) visitor.visitRetainedElement(slot.retained)
++    else current.accept(visitor)
+     return visitor.reactElements
+   }, [
++    slot,
+     current,
+     theme,
+     node,
+@@ -73,16 +78,28 @@ export default MemoizedSlotRenderer
+  * visitor's, so that a widget keeps its component across a move; otherwise
+  * the position's node key. A duplicate ID falls back to the node key.
+  *
+- * A session node keeps the key it first took while it exists. An element
+- * whose large fields arrive apart is first a placeholder without an ID, then
+- * replaced in place: were its key computed again when its block is rebuilt,
++ * A session node keeps the key it first took while it exists, until the
++ * projection gives it the ID of another element (`SessionRenderTree`). An
++ * element whose large fields arrive apart is first a placeholder without an
++ * ID, then replaced in place: were its key computed again when its block is rebuilt,
+  * by an insertion after it, it would change to the ID, and React would mount
+  * the widget again, showing its previous element (a component's previous
+  * data) until the new one's fields arrive. The visitor's key inside the
+- * position still follows the element's ID. */
+-export function slotKeys(slots: readonly Slot[]): string[] {
++ * position still follows the element's ID.
++ *
++ * A retained slot (a displaced element kept mounted) is keyed by its
++ * element's ID, as a position holding that element: the element keeps its
++ * component across both. A retained slot whose ID a position before it has
++ * already taken is not rendered: undefined. */
++export function slotKeys(slots: readonly Slot[]): (string | undefined)[] {
+   const seen = new Set<string>()
+   return slots.map(slot => {
++    if (slot.retained) {
++      const { id } = slot.retained
++      if (seen.has(id)) return undefined
++      seen.add(id)
++      return id
++    }
+     let key = slot.key ? slot.reactKeys?.get(slot.key) : undefined
+     if (!key || seen.has(key)) {
+       const child = slot.get()
+@@ -108,9 +125,12 @@ function SlotGroup(props: SlotGroupProps): ReactElement {
+   const keys = useMemo(() => slotKeys(slots), [slots])
+   return (
+     <>
+-      {slots.map((slot, index) => (
+-        <MemoizedSlotRenderer key={keys[index]} slot={slot} {...blockProps} />
+-      ))}
++      {slots.map((slot, index) => {
++        const key = keys[index]
++        return key === undefined ? null : (
++          <MemoizedSlotRenderer key={key} slot={slot} {...blockProps} />
++        )
++      })}
+     </>
+   )
+ }
+--- a/frontend/lib/src/render-tree/SessionBlockNode.ts
++++ b/frontend/lib/src/render-tree/SessionBlockNode.ts
+@@ -3,6 +3,7 @@ import type { Block as BlockProto } from "@streamlit/protobuf"
+ 
+ import type { AppNode } from "./AppNode.interface"
+ import { BlockNode } from "./BlockNode"
++import type { RetainedElement } from "./elementRetention"
+ 
+ /** A position among a block's children that the block's renderer watches
+  * on its own: when the node at that position is replaced, only its renderer
+@@ -18,7 +19,10 @@ export class Slot {
+     readonly key: string,
+     /** The React key each session node took when first rendered, which it
+      * keeps while it exists (`slotKeys`); shared by the blocks of a page. */
+-    readonly reactKeys?: Map<string, string>
++    readonly reactKeys?: Map<string, string>,
++    /** A displaced prior-run element this slot keeps mounted, hidden, in
++     * front of the child at `index` (`BlockNode.retained`): no child's. */
++    readonly retained?: RetainedElement
+   ) {}
+ 
+   readonly subscribe = (listener: () => void): (() => void) => {
+@@ -29,6 +33,7 @@ export class Slot {
+   }
+ 
+   readonly get = (): AppNode => {
++    if (this.retained) return this.retained.node
+     const node = this.block.children.at(this.index)
+     if (!node) throw new Error("missing_slot_node")
+     return node
+@@ -60,6 +65,7 @@ export const SLOT_GROUP = 64
+  * rebuilt only when its own content or its set of children changes. */
+ export class SessionBlockNode extends BlockNode {
+   private slotList?: Slot[]
++  private renderList?: Slot[]
+   private groupList?: SlotGroup[]
+ 
+   constructor(
+@@ -74,9 +80,18 @@ export class SessionBlockNode extends BlockNode {
+      * that an insertion elsewhere moves no child to another group. */
+     private readonly groupStarts: ReadonlySet<string> = new Set(),
+     /** The React key of each session node, kept across rebuilds. */
+-    private readonly reactKeys?: Map<string, string>
++    private readonly reactKeys?: Map<string, string>,
++    retained?: readonly RetainedElement[]
+   ) {
+-    super(activeScriptHash, children, deltaBlock, scriptRunId, fragmentId)
++    super(
++      activeScriptHash,
++      children,
++      deltaBlock,
++      scriptRunId,
++      fragmentId,
++      undefined,
++      retained
++    )
+   }
+ 
+   /** One slot per child, in order; created when a renderer first asks. */
+@@ -88,6 +103,32 @@ export class SessionBlockNode extends BlockNode {
+     return this.slotList
+   }
+ 
++  /** The slots in render order: each retained element's slot in front of
++   * the child it was displaced before, or after the last child, as the
++   * stock visitor interleaves them. */
++  get renderSlots(): Slot[] {
++    if (!this.renderList) {
++      const { slots, retained } = this
++      if (retained.length === 0) this.renderList = slots
++      else {
++        const list: Slot[] = []
++        let next = 0
++        for (let index = 0; index <= slots.length; index++) {
++          for (
++            let entry = retained.at(next);
++            entry && Math.min(entry.before, slots.length) === index;
++            entry = retained.at(++next)
++          )
++            list.push(new Slot(this, index, "", this.reactKeys, entry))
++          const slot = slots.at(index)
++          if (slot) list.push(slot)
++        }
++        this.renderList = list
++      }
++    }
++    return this.renderList
++  }
++
+   /** The slots in groups: a group runs from one group start to the next,
+    * keyed by its start; children before the first start belong to the
+    * first group, so that an insertion at the front re-keys no group. */
+@@ -95,14 +136,16 @@ export class SessionBlockNode extends BlockNode {
+     if (!this.groupList) {
+       const groups: (SlotGroup & { anchored: boolean })[] = []
+       let current: (SlotGroup & { anchored: boolean }) | undefined
+-      for (const slot of this.slots) {
+-        const starts = this.groupStarts.has(slot.key)
++      for (const slot of this.renderSlots) {
++        const starts = !slot.retained && this.groupStarts.has(slot.key)
+         if (!current || (starts && current.anchored)) {
+           current = { key: slot.key, slots: [], anchored: starts }
+           groups.push(current)
+-        } else if (starts) {
++        } else if (starts || !current.key) {
++          // A retained slot in front of a group leaves its key to the
++          // group's first child.
+           current.key = slot.key
+-          current.anchored = true
++          current.anchored = starts
+         }
+         current.slots.push(slot)
+       }
+--- a/frontend/lib/src/render-tree/SessionRenderTree.test.ts
++++ b/frontend/lib/src/render-tree/SessionRenderTree.test.ts
+@@ -2,6 +2,8 @@
+ import { SessionState } from "@streamlit/connection"
+ import { type blitnoi, Block, Element, Transient } from "@streamlit/protobuf"
+ 
++import { slotKeys } from "~lib/components/core/Block/SlotRenderer"
++
+ import type { ElementNode } from "./ElementNode"
+ import type { SessionBlockNode } from "./SessionBlockNode"
+ import { SessionRenderTree } from "./SessionRenderTree"
+@@ -693,3 +695,146 @@ it("groups the positions of a long block at node keys that survive insertions",
+     ["129", 72],
+   ])
+ })
++
++describe("displaced elements", () => {
++  const input = (
++    key: number,
++    path: number[],
++    name: string,
++    runId = "first"
++  ): blitnoi.session.v1.Node.$Properties => ({
++    key,
++    path,
++    generation: runId === "first" ? 1 : 2,
++    runId,
++    activeScriptHash: "main",
++    content: {
++      kind: 0,
++      data: Element.encode({
++        textInput: { id: `$$ID-${name}-key`, label: name },
++      }).finish(),
++      hash: name,
++    },
++  })
++  const notice = (
++    key: number,
++    path: number[]
++  ): blitnoi.session.v1.Node.$Properties => ({
++    ...node(key, path),
++    generation: 2,
++    runId: "second",
++    content: { kind: 0, data: content("notice"), hash: "notice" },
++  })
++  const start = (): { state: SessionState; renderer: SessionRenderTree } => {
++    const state = new SessionState()
++    state.replaceSnapshot({
++      protocolVersion: 1,
++      revision: revision(1),
++      nodes: [
++        block(1, [0, 0]),
++        input(2, [0, 0, 0], "a"),
++        input(3, [0, 0, 1], "b"),
++      ],
++    })
++    const renderer = new SessionRenderTree()
++    renderer.setRun("main", "first")
++    renderer.snapshot(state)
++    renderer.setRun("main", "second")
++    return { state, renderer }
++  }
++  const section = (root: {
++    main: { children: readonly unknown[] }
++  }): SessionBlockNode => at(root.main.children, 0) as SessionBlockNode
++
++  it("keeps an element mounted under its ID until a later position takes it back", () => {
++    const { state, renderer } = start()
++    // Output inserted above the input replaces its node in place.
++    const shifted = section(
++      renderer.apply(
++        state,
++        state.apply({
++          baseVersion: 1,
++          revision: revision(2),
++          operations: [
++            { runStarted: { runId: "second" } },
++            { replace: notice(2, [0, 0, 0]) },
++          ],
++        })
++      )
++    )
++    expect(shifted.retained.map(entry => [entry.id, entry.before])).toEqual([
++      ["$$ID-a-key", 1],
++    ])
++    expect(slotKeys(shifted.renderSlots)).toEqual([
++      "slot-2",
++      "$$ID-a-key",
++      "$$ID-b-key",
++    ])
++    // The input written one position later takes its key back, and displaces
++    // the next input, which the position after takes back in turn.
++    const settled = section(
++      renderer.apply(
++        state,
++        state.apply({
++          baseVersion: 2,
++          revision: revision(3),
++          operations: [
++            { replace: input(3, [0, 0, 1], "a", "second") },
++            { insert: input(4, [0, 0, 2], "b", "second") },
++          ],
++        })
++      )
++    )
++    expect(settled.retained).toEqual([])
++    expect(slotKeys(settled.renderSlots)).toEqual([
++      "slot-2",
++      "$$ID-a-key",
++      "$$ID-b-key",
++    ])
++  })
++
++  it("drops a displaced element the run never takes back when the run clears", () => {
++    const { state, renderer } = start()
++    const shifted = section(
++      renderer.apply(
++        state,
++        state.apply({
++          baseVersion: 1,
++          revision: revision(2),
++          operations: [
++            { runStarted: { runId: "second" } },
++            { replace: notice(2, [0, 0, 0]) },
++          ],
++        })
++      )
++    )
++    expect(shifted.retained).toHaveLength(1)
++    // A run interrupted for a rerun clears nothing.
++    const interrupted = section(
++      renderer.apply(
++        state,
++        state.apply({
++          baseVersion: 2,
++          revision: revision(3),
++          operations: [{ runFinished: { status: 2, runId: "second" } }],
++        })
++      )
++    )
++    expect(interrupted.retained).toHaveLength(1)
++    const cleared = section(
++      renderer.apply(
++        state,
++        state.apply({
++          baseVersion: 3,
++          revision: revision(4),
++          operations: [
++            { runStarted: { runId: "third" } },
++            { runFinished: { status: 0, runId: "third" } },
++          ],
++        })
++      )
++    )
++    expect(cleared.retained).toEqual([])
++    expect(cleared.renderSlots).toHaveLength(2)
++  })
++})
+--- a/frontend/lib/src/render-tree/SessionRenderTree.ts
++++ b/frontend/lib/src/render-tree/SessionRenderTree.ts
+@@ -11,6 +11,7 @@ import {
+   Block,
+   Dataframe,
+   Element,
++  ForwardMsg,
+   ForwardMsgMetadata,
+   type Logo,
+   Table,
+@@ -18,12 +19,17 @@ import {
+   VegaLiteChart,
+ } from "@streamlit/protobuf"
+ 
+-import { makeElementWithInfoText } from "~lib/util/utils"
++import { getElementId, makeElementWithInfoText } from "~lib/util/utils"
+ 
+ import type { AppNode } from "./AppNode.interface"
+ import { AppRoot } from "./AppRoot"
+ import { BlockNode } from "./BlockNode"
+ import { ElementNode } from "./ElementNode"
++import {
++  getRetainedAfterRemoval,
++  getRetainedAfterWrite,
++  type RetainedElement,
++} from "./elementRetention"
+ import { SessionBlockNode, type Slot, SLOT_GROUP } from "./SessionBlockNode"
+ import { TransientNode } from "./TransientNode"
+ 
+@@ -41,6 +47,13 @@ function leaf(path: readonly number[]): number {
+ 
+ const BLOCK = blitnoi.session.v1.Content.Kind.BLOCK
+ 
++/** The finishes after which nothing of a previous run is left: the stock
++ * app clears stale nodes after these alone. */
++const CLEARING_FINISHES: ReadonlySet<number> = new Set([
++  ForwardMsg.ScriptFinishedStatus.FINISHED_SUCCESSFULLY,
++  ForwardMsg.ScriptFinishedStatus.FINISHED_FRAGMENT_RUN_SUCCESSFULLY,
++])
++
+ const UNAVAILABLE =
+   "Content unavailable. It is fetched again when shown; check your connection or reload the page."
+ 
+@@ -138,8 +151,18 @@ export class SessionRenderTree {
+    * they are; a group that grows past twice `SLOT_GROUP` is split. */
+   private readonly groupStarts = new Map<string, Set<string>>()
+   /** The React key of each node's position (`slotKeys`): kept while the
+-   * node exists, across its blocks' rebuilds and snapshots. */
++   * node exists, across its blocks' rebuilds and snapshots, until its
++   * content is an element with another ID (`identities`). */
+   private readonly reactKeys = new Map<string, string>()
++  /** The element ID each node's content had when last rendered, "" for
++   * none: a node whose ID changes takes a React key from its new ID. */
++  private readonly identities = new Map<string, string>()
++  /** The displaced prior-run elements each block keeps mounted, hidden,
++   * until a later position takes them back or the run clears them
++   * (`elementRetention.ts`): by block node key, or `root:<index>`. */
++  private readonly retained = new Map<string, readonly RetainedElement[]>()
++  /** The run being applied has finished: retained elements are dropped. */
++  private sweeping = false
+   private root: AppRoot | undefined
+   private rootLogo: Logo | null = null
+   /** The slots whose node was replaced since the last `publish`. */
+@@ -193,6 +216,7 @@ export class SessionRenderTree {
+     this.rendered.clear()
+     this.shapes.clear()
+     this.groupStarts.clear()
++    this.retained.clear()
+     this.roots.length = 0
+     this.root = undefined
+     this.touched.clear()
+@@ -215,6 +239,17 @@ export class SessionRenderTree {
+     /** The paths of the blocks (or roots) whose set of children changed. */
+     const reordered = new Set<string>()
+     const dirtyRoots = new Set<number>()
++    // A run that finishes clearing the previous run's nodes clears the
++    // elements it displaced too: their blocks are rebuilt without them.
++    this.sweeping = update.operations.some(operation => {
++      const finished = operation.runFinished
++      return finished ? CLEARING_FINISHES.has(finished.status ?? 0) : false
++    })
++    if (this.sweeping)
++      for (const holder of this.retained.keys()) {
++        if (holder.startsWith("root:")) dirtyRoots.add(Number(holder.slice(5)))
++        else if (model.nodes.has(holder)) rebuild.add(holder)
++      }
+     // A node kept by a run that this update leaves in progress would show as
+     // stale next to the run's own output, so its projection takes the new
+     // run identity, but only once the run has lasted long enough for the
+@@ -261,6 +296,8 @@ export class SessionRenderTree {
+       this.rendered.delete(key)
+       this.shapes.delete(key)
+       this.reactKeys.delete(key)
++      this.identities.delete(key)
++      this.retained.delete(key)
+     }
+     for (const key of update.changed) {
+       const node = model.nodes.get(key)
+@@ -366,10 +403,20 @@ export class SessionRenderTree {
+       if (previous && (!rebuild.has(key) || built.has(key))) return previous
+       built.add(key)
+       const decoded = this.decode(key, node)
++      const identity = this.identityOf(node, decoded)
++      if (this.identities.get(key) !== identity) {
++        // A node whose content is another element takes that element's ID
++        // as its React key: a retained element with that ID, kept mounted
++        // under it, is taken back without mounting again.
++        this.identities.set(key, identity)
++        if (identity) this.reactKeys.set(key, identity)
++        else this.reactKeys.delete(key)
++      }
+       let anchor: AppNode | undefined
+       if (node.content) {
+         if (node.content.kind === BLOCK) {
+           const keys = decoded.failed ? [] : childOrder(path)
++          const children = decoded.failed === true ? [] : keys.map(render)
+           anchor = new SessionBlockNode(
+             node.activeScriptHash,
+             decoded.failed
+@@ -381,13 +428,14 @@ export class SessionRenderTree {
+                     node.activeScriptHash
+                   ),
+                 ]
+-              : keys.map(render),
++              : children,
+             keys,
+             decoded.block ?? Block.create({}),
+             node.runId,
+             node.fragmentId,
+             groupStarts(path, keys),
+-            this.reactKeys
++            this.reactKeys,
++            this.retain(key, previous, keys, children)
+           )
+         } else {
+           anchor = new ElementNode(
+@@ -435,15 +483,17 @@ export class SessionRenderTree {
+       const path = String(index)
+       if (!this.roots[index] || dirtyRoots.has(index) || reordered.has(path)) {
+         const keys = childOrder(path)
++        const children = keys.map(render)
+         this.roots[index] = new SessionBlockNode(
+           this.mainScriptHash,
+-          keys.map(render),
++          children,
+           keys,
+           Block.create({ allowEmpty: true }),
+           this.runId,
+           undefined,
+           groupStarts(path, keys),
+-          this.reactKeys
++          this.reactKeys,
++          this.retain(`root:${index}`, this.roots[index], keys, children)
+         )
+         rootsChanged = true
+       }
+@@ -488,9 +538,71 @@ export class SessionRenderTree {
+       this.root = root
+       this.rootLogo = this.logo
+     }
++    this.sweeping = false
+     return this.root
+   }
+ 
++  /** The retained elements of a block rebuilt with `children` (by node
++   * `keys`), from its previous projection: the stock rules
++   * (`elementRetention.ts`) applied to each position whose node changed,
++   * in order, as the stock tree applies each delta. The server's tree is
++   * positional, so a rerun that inserts output above an element replaces
++   * that element's node in place, and writes it again at a later node. */
++  private retain(
++    holder: string,
++    previous: AppNode | undefined,
++    keys: readonly string[],
++    children: readonly AppNode[]
++  ): readonly RetainedElement[] {
++    const block =
++      previous instanceof TransientNode ? previous.anchor : previous
++    if (this.sweeping || !(block instanceof SessionBlockNode)) {
++      this.retained.delete(holder)
++      return []
++    }
++    let retained = this.retained.get(holder) ?? []
++    const oldKeys = block.childKeys
++    if (retained.length > 0) {
++      // Removed children shift the anchors; a page change drops them all.
++      const present = new Set(keys)
++      retained = getRetainedAfterRemoval(
++        retained,
++        oldKeys.map(key => present.has(key)),
++        entry => entry.node.activeScriptHash === this.mainScriptHash
++      )
++    }
++    let oldIndex: Map<string, number> | undefined
++    for (const [index, key] of keys.entries()) {
++      let at: number | undefined = index
++      if (oldKeys[index] !== key) {
++        oldIndex ??= new Map(oldKeys.map((oldKey, i) => [oldKey, i]))
++        at = oldIndex.get(key)
++      }
++      const prev = at === undefined ? undefined : block.children[at]
++      const next = children.at(index)
++      if (next !== undefined && prev !== next)
++        retained = getRetainedAfterWrite({
++          retained,
++          index,
++          prev,
++          next,
++          scriptRunId: this.runId,
++        })
++    }
++    if (retained.length > 0) this.retained.set(holder, retained)
++    else this.retained.delete(holder)
++    return retained
++  }
++
++  /** The element ID of a node's content, "" for none: the ID of the
++   * element being completed when its large fields are still on their way,
++   * so that its placeholder takes the element's React key. */
++  private identityOf(node: SessionNode, decoded: Decoded): string {
++    if (node.content?.kind === BLOCK || decoded.failed === true) return ""
++    const element = decoded.pending?.size ? decoded.base : decoded.element
++    return element ? (getElementId(element) ?? "") : ""
++  }
++
+   /** What stock code reads off a block's children without rendering them,
+    * and so must see through the block's own render: a block's type (tabs,
+    * chat messages), a chat input's presence (the app view's autoscroll), a
+@@ -503,7 +615,10 @@ export class SessionRenderTree {
+     if (node.content?.kind === BLOCK)
+       return `block:${decoded.block?.type ?? ""}`
+     const type = decoded.element?.type
+-    return type === "chatInput" || type === "heading" ? type : "element"
++    const shape = type === "chatInput" || type === "heading" ? type : "element"
++    // A position whose element ID changes is keyed again in its block.
++    const identity = this.identityOf(node, decoded)
++    return identity ? `${shape}:${identity}` : shape
+   }
+ 
+   /** The run has lasted long enough for its kept nodes to fade as stale:
+@@ -530,6 +645,8 @@ export class SessionRenderTree {
+     // mounts no widget again.
+     for (const key of this.reactKeys.keys())
+       if (!model.nodes.has(key)) this.reactKeys.delete(key)
++    for (const key of this.identities.keys())
++      if (!model.nodes.has(key)) this.identities.delete(key)
+     return this.apply(model, {
+       changed: new Set(model.nodes.keys()),
+       removed: new Set(),

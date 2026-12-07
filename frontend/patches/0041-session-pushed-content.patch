@@ -1,0 +1,360 @@
+--- a/frontend/app/src/App.tsx
++++ b/frontend/app/src/App.tsx
+@@ -815,6 +815,9 @@ export class App extends PureComponent<Props, State> {
+           return view.update(state, update)
+         },
+         effect: effect => view.effect(effect),
++        payloadBody: body => {
++          view.primePayload(body)
++        },
+         outcome: outcome => {
+           if (
+             outcome.status ===
+--- a/frontend/app/src/SessionView.ts
++++ b/frontend/app/src/SessionView.ts
+@@ -519,6 +519,14 @@ export class SessionView {
+     }, due - now)
+   }
+ 
++  /** A body the server sent ahead of the update that references it: the
++   * update's payloads take it rather than a request, a round trip sooner. */
++  primePayload(body: blitnoi.session.v1.PayloadBody.$Properties): void {
++    const scope = this.callbacks.scope()
++    if (!scope || this.closed || !body.hash || !body.data) return
++    this.payloadStore().prime(scope, body.hash, body.data)
++  }
++
+   /** A hash worker that failed (its script did not load, or it stopped
+    * answering) is replaced: otherwise every later payload of the page fails. */
+   private payloadStore(): SessionPayloads {
+--- a/frontend/connection/src/SessionPayloads.test.ts
++++ b/frontend/connection/src/SessionPayloads.test.ts
+@@ -151,3 +151,88 @@ it("rejects excess and corrupt bytes without admitting them to a page", async ()
+   await expect(corrupt.bytes).rejects.toThrow("payload_integrity")
+   corrupt.release()
+ })
++
++describe("a body the server pushed", () => {
++  const network = (): ReturnType<typeof vi.fn<typeof fetch>> =>
++    vi.fn<typeof fetch>().mockImplementation(() =>
++      Promise.resolve(
++        new Response(bytes, {
++          headers: { "Content-Type": "application/x-protobuf" },
++        })
++      )
++    )
++
++  it("serves its references without a request, each time", async () => {
++    const fetcher = network()
++    const resolver = new SessionPayloads(verify, fetcher)
++    resolver.prime(scope, hash, bytes)
++    for (let use = 0; use < 2; use++) {
++      const lease = resolver.acquire(scope, reference, true)
++      expect(Array.from(await lease.bytes)).toEqual(Array.from(bytes))
++      lease.release()
++    }
++    expect(fetcher).not.toHaveBeenCalled()
++  })
++
++  it("is not served across scopes", async () => {
++    const fetcher = network()
++    const resolver = new SessionPayloads(verify, fetcher)
++    resolver.prime({ ...scope, session: "another" }, hash, bytes)
++    const lease = resolver.acquire(scope, reference, true)
++    await lease.bytes
++    lease.release()
++    expect(fetcher).toHaveBeenCalledTimes(1)
++  })
++
++  it("that is not its hash's content is fetched instead", async () => {
++    const fetcher = network()
++    const resolver = new SessionPayloads(verify, fetcher)
++    const forged = new TextEncoder().encode("forged content!")
++    expect(forged.length).toBe(bytes.length)
++    resolver.prime(scope, hash, forged)
++    const lease = resolver.acquire(scope, reference, true)
++    expect(Array.from(await lease.bytes)).toEqual(Array.from(bytes))
++    lease.release()
++    expect(fetcher).toHaveBeenCalledTimes(1)
++    // Forgotten: the next reference does not try it again.
++    const next = resolver.acquire(scope, reference, true)
++    await next.bytes
++    next.release()
++    expect(fetcher).toHaveBeenCalledTimes(2)
++  })
++
++  it("is evicted oldest first beyond its budget, then fetched", async () => {
++    const fetcher = network()
++    const resolver = new SessionPayloads(
++      verify,
++      fetcher,
++      4,
++      32 * 1024 * 1024,
++      128,
++      256 * 1024 * 1024,
++      bytes.length
++    )
++    resolver.prime(scope, hash, bytes)
++    const other = new TextEncoder().encode("another content")
++    resolver.prime(scope, contentHash(other), other)
++    const lease = resolver.acquire(scope, reference, true)
++    await lease.bytes
++    lease.release()
++    expect(fetcher).toHaveBeenCalledTimes(1)
++    // The newer body stays.
++    const otherHash = contentHash(other)
++    const kept = resolver.acquire(
++      scope,
++      {
++        ...reference,
++        hash: otherHash,
++        size: other.length,
++        url: `_blitnoi/blob/epoch/${otherHash}`,
++      },
++      true
++    )
++    expect(Array.from(await kept.bytes)).toEqual(Array.from(other))
++    kept.release()
++    expect(fetcher).toHaveBeenCalledTimes(1)
++  })
++})
+--- a/frontend/connection/src/SessionPayloads.ts
++++ b/frontend/connection/src/SessionPayloads.ts
+@@ -35,10 +35,16 @@ export type VerifyPayload = (
+ 
+ /** Full scope keys prevent even an in-flight request from crossing viewers,
+  * sessions, tenants, authorization revisions or page epochs. Completed private
+- * responses are revalidated through HTTP, never served from a hash-only map.
++ * responses are revalidated through HTTP, never served from a hash-only map;
++ * bodies the session's own socket delivered are kept under the same full key.
+  */
+ export class SessionPayloads {
+   private readonly jobs = new Map<string, Job>()
++  /** Bodies the server sent on the socket ahead of their update, by scope
++   * key, oldest first: an acquire takes one, checked against its hash, in
++   * place of a request. Bounded; a body evicted is fetched as usual. */
++  private readonly primed = new Map<string, Uint8Array>()
++  private primedBytes = 0
+   private readonly queued: Job[] = []
+   private readonly failures = new Map<
+     string,
+@@ -55,9 +61,31 @@ export class SessionPayloads {
+     private readonly maxJobs = 128,
+     /** One payload may exceed the concurrent budget, alone, up to the
+      * server's default state budget: a page's largest element is still shown. */
+-    private readonly maxPayloadBytes = 256 * 1024 * 1024
++    private readonly maxPayloadBytes = 256 * 1024 * 1024,
++    private readonly maxPrimedBytes = 16 * 1024 * 1024
+   ) {}
+ 
++  /** Keeps a body the server sent on the socket (`pushed_content`) for the
++   * references of `scope` to `hash`, the next acquire's to take. */
++  prime(scope: PayloadScope, hash: string, data: Uint8Array): void {
++    if (
++      !/^[a-f0-9]{64}$/.test(hash) ||
++      data.length === 0 ||
++      data.length > this.maxPrimedBytes
++    )
++      return
++    const key = scopeKey(scope, hash)
++    if (this.primed.has(key)) return
++    // A copy: the decoded bytes are a view of the whole frame.
++    this.primed.set(key, data.slice())
++    this.primedBytes += data.length
++    for (const [oldest, body] of this.primed) {
++      if (this.primedBytes <= this.maxPrimedBytes) break
++      this.primed.delete(oldest)
++      this.primedBytes -= body.length
++    }
++  }
++
+   acquire(
+     scope: PayloadScope,
+     reference: Reference,
+@@ -84,15 +112,7 @@ export class SessionPayloads {
+     if (url.href !== expected.href) {
+       throw new Error("invalid_payload_url")
+     }
+-    const key = JSON.stringify([
+-      scope.baseURL,
+-      scope.authorizationVersion,
+-      scope.session,
+-      scope.ticket,
+-      scope.tab,
+-      scope.epoch,
+-      reference.hash,
+-    ])
++    const key = scopeKey(scope, reference.hash ?? "")
+     const failed = this.failures.get(key)
+     if (failed && failed.until > Date.now()) throw failed.error
+     this.failures.delete(key)
+@@ -120,12 +140,9 @@ export class SessionPayloads {
+         size: Number(size),
+       }
+       this.jobs.set(key, job)
+-      this.queued.push(job)
+-      // Deferred pumping lets this frame enqueue its visible work before its
+-      // offscreen work takes all slots. No fixed debounce delays a lone job.
+-      queueMicrotask(() => {
+-        this.pump()
+-      })
++      const body = this.primed.get(key)
++      if (body?.length === job.size) this.servePrimed(job, body)
++      else this.enqueue(job)
+     }
+     job.visible ||= visible
+     job.users += 1
+@@ -142,6 +159,43 @@ export class SessionPayloads {
+     }
+   }
+ 
++  private enqueue(job: Job): void {
++    this.queued.push(job)
++    // Deferred pumping lets this frame enqueue its visible work before its
++    // offscreen work takes all slots. No fixed debounce delays a lone job.
++    queueMicrotask(() => {
++      this.pump()
++    })
++  }
++
++  /** Serves `job` from the body the server pushed, once its hash checks;
++   * otherwise from the network, as any other. */
++  private servePrimed(job: Job, body: Uint8Array): void {
++    // The hash worker takes the buffer: it gets a copy, the primed body
++    // stays for the page's other references to the same content.
++    void this.verify(body.slice()).then(
++      checked => {
++        if (checked.hash === job.reference.hash) {
++          job.resolve(checked.bytes)
++          this.finish(job)
++          return
++        }
++        this.forget(job.key)
++        this.enqueue(job)
++      },
++      () => {
++        this.enqueue(job)
++      }
++    )
++  }
++
++  private forget(key: string): void {
++    const body = this.primed.get(key)
++    if (!body) return
++    this.primed.delete(key)
++    this.primedBytes -= body.length
++  }
++
+   cancelAll(): void {
+     for (const job of this.jobs.values()) job.controller.abort()
+     this.pump()
+@@ -296,6 +350,20 @@ export class SessionPayloads {
+   }
+ }
+ 
++/** Full scope keys prevent even an in-flight request, or a pushed body, from
++ * crossing viewers, sessions, tenants, authorization revisions or epochs. */
++function scopeKey(scope: PayloadScope, hash: string): string {
++  return JSON.stringify([
++    scope.baseURL,
++    scope.authorizationVersion,
++    scope.session,
++    scope.ticket,
++    scope.tab,
++    scope.epoch,
++    hash,
++  ])
++}
++
+ /** Hash large buffers off the UI thread, transferring ownership both ways. */
+ export class SessionHashWorker {
+   private readonly worker: Worker
+--- a/frontend/connection/src/SessionTransport.test.ts
++++ b/frontend/connection/src/SessionTransport.test.ts
+@@ -1066,3 +1066,36 @@ it("evicts the oldest effect source epoch instead of failing after 1024 epochs",
+   expect(callbacks.effect).toHaveBeenCalledTimes(1025)
+   client.close()
+ })
++
++it("offers pushed content and hands each body over before the update that references it", async () => {
++  const { client, callbacks, sent } = setup(8)
++  expect(sent[0]?.hello?.capabilities).toContain("pushed_content")
++  const order: string[] = []
++  callbacks.payloadBody = vi.fn(body => {
++    order.push(`body ${body.hash}`)
++  })
++  vi.mocked(callbacks.state).mockImplementation(() => {
++    order.push("state")
++    return Promise.resolve()
++  })
++  await client.receive(welcome())
++  const body = (hash: string): ArrayBuffer =>
++    frame({
++      connectionGeneration: 1,
++      payloadBody: { hash, data: new Uint8Array([1, 2, 3]) },
++    })
++  const received = [
++    client.receive(body("a")),
++    client.receive(batchFrame(0, [{ runStarted: { runId: "run" } }])),
++    // Between two updates of one burst: the burst still commits once.
++    client.receive(body("b")),
++    client.receive(batchFrame(1, [{ runFinished: { runId: "run" } }])),
++  ]
++  await vi.advanceTimersByTimeAsync(20)
++  await Promise.all(received)
++  expect(order).toEqual(["body a", "body b", "state"])
++  expect(callbacks.state).toHaveBeenCalledOnce()
++  expect(integer(client.state.revision.version)).toBe(2n)
++  expect(callbacks.failed).not.toHaveBeenCalled()
++  client.close()
++})
+--- a/frontend/connection/src/SessionTransport.ts
++++ b/frontend/connection/src/SessionTransport.ts
+@@ -26,6 +26,9 @@ export interface SessionCallbacks {
+   outcome: (outcome: blitnoi.session.v1.CommandOutcome) => void
+   heartbeat: () => void
+   failed: (code: string) => void
++  /** A payload body the server sent ahead of the update that references
++   * it (`pushed_content`). */
++  payloadBody?: (body: blitnoi.session.v1.PayloadBody.$Properties) => void
+ }
+ interface ReceivedFrame {
+   frame?: blitnoi.session.v1.ServerFrame
+@@ -363,6 +366,7 @@ export class SessionTransport {
+             "snapshot_staging",
+             "http_content",
+             "widget_patch",
++            "pushed_content",
+           ],
+           sessionId: this.identity.session,
+           tabId: this.identity.tab,
+@@ -512,6 +516,18 @@ export class SessionTransport {
+           !last.operations?.some(op => op.runFinished)
+         ) {
+           const next = tail.next.frame
++          // A body goes to the store as it comes, and the next update can
++          // still join this commit.
++          if (
++            next?.payloadBody &&
++            integer(next.connectionGeneration) ===
++              integer(frame.connectionGeneration)
++          ) {
++            tail = tail.next
++            tail.consumed = true
++            this.callbacks.payloadBody?.(next.payloadBody)
++            continue
++          }
+           const update = next?.update
+           if (
+             !update ||
+@@ -865,7 +881,9 @@ export class SessionTransport {
+       safeNumber(frame.connectionGeneration) !== this.generation
+     )
+       throw new Error("stale_connection")
+-    if (frame.update) {
++    if (frame.payloadBody) {
++      this.callbacks.payloadBody?.(frame.payloadBody)
++    } else if (frame.update) {
+       // Updates composed before the server saw the resynchronization
+       // request cannot apply; the snapshot that follows replaces them.
+       if (this.resynchronizing) return

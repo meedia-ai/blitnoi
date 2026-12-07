@@ -1,0 +1,33 @@
+# The actions of the workflows, and the Rust and Python dependencies, once a
+# month, each ecosystem's updates in one pull request.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    # The tests' WebSocket client follows the tungstenite of axum's server
+    # (Cargo.toml): a newer one would be a second in the build.
+    ignore:
+      - dependency-name: tokio-tungstenite
+    groups:
+      cargo:
+        patterns: ["*"]
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: monthly
+    # Streamlit is the reference of the parity tests, pinned to the release
+    # of frontend/SOURCE: it moves with an upgrade of the baseline, not here.
+    ignore:
+      - dependency-name: streamlit
+    groups:
+      python:
+        patterns: ["*"]

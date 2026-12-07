@@ -1,0 +1,1475 @@
+--- a/frontend/app/src/App.tsx
++++ b/frontend/app/src/App.tsx
+@@ -1,4 +1,4 @@
+-import { postTask, cancelTask } from "@streamlit/lib"
++import { postDeferredTask } from "@streamlit/lib"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -762,11 +762,14 @@ export class App extends PureComponent<Props, State> {
+             // Flush the commit and its synchronous effects before acknowledging.
+             // The run's start, its metadata and its finish are state changes
+             // of the same flush: one render per batch, not one per change.
++            // A batch that replaced nodes in place leaves the root as it is:
++            // the replaced positions re-render on their own, the page not.
+             flushSync(() => {
+               before?.()
+-              this.setState({ elements }, resolve)
++              if (elements !== this.state.elements) this.setState({ elements })
+               after?.()
+             })
++            resolve()
+           }),
+         newSession: session => this.handleNewSession(session),
+         metadata: metadata => this.handleSessionMetadata(metadata),
+@@ -2568,7 +2571,7 @@ export class App extends PureComponent<Props, State> {
+           hash
+         ),
+       }))
+-      postTask(this.closeDeltaBatch)
++      postDeferredTask(this.closeDeltaBatch)
+     } else {
+       this.deltaBatch.push([delta, metadata, hash])
+       if (this.deltaBatch.length >= 64) this.flushDeltas()
+--- a/frontend/app/src/SessionView.ts
++++ b/frontend/app/src/SessionView.ts
+@@ -25,8 +25,10 @@ import {
+ 
+ interface Callbacks {
+   /** Commits `root` in one React flush together with the application state
+-   * changes of the same batch: `before` (the run's start, metadata) and
+-   * `after` (the run's finish). A batch is one render, whatever it holds. */
++   * changes of the same batch: `before` (the run's start, metadata, the
++   * positions replaced in place) and `after` (the run's finish). A batch is
++   * one render, whatever it holds; a root the batch left as it was is not
++   * set again. */
+   commit: (root: AppRoot, before?: () => void, after?: () => void) => Promise<void>
+   newSession: (session: NewSession) => void
+   metadata: (metadata: blitnoi.session.v1.Metadata.$Properties) => void
+@@ -163,6 +165,7 @@ export class SessionView {
+       () => {
+         if (newSession) this.callbacks.newSession(newSession)
+         for (const value of metadata) this.callbacks.metadata(value)
++        this.render.publish()
+       },
+       () => {
+         for (const status of finished) this.callbacks.finished(status)
+@@ -178,7 +181,11 @@ export class SessionView {
+         // The kept nodes take the run's identity in the commit that lets
+         // the renderers see the run, so none of them shows as stale.
+         const rebuilt = this.render.rebuildPending(this.model)
+-        if (rebuilt) void this.callbacks.commit(rebuilt, this.callbacks.settled)
++        if (rebuilt)
++          void this.callbacks.commit(rebuilt, () => {
++            this.render.publish()
++            this.callbacks.settled()
++          })
+         else this.callbacks.settled()
+       }, STALE_REBUILD_MS)
+     }
+@@ -262,7 +269,7 @@ export class SessionView {
+           console.warn("Session effect cancelled: its target was removed")
+           return
+         }
+-        await this.callbacks.commit(root)
++        await this.callbacks.commit(root, () => this.render.publish())
+         if (focus)
+           await this.focus(
+             `[data-blitnoi-path="${current.path.join("/")}"]`,
+@@ -371,7 +378,8 @@ export class SessionView {
+                 bytes,
+                 fieldPath
+               )
+-              if (root) await this.callbacks.commit(root)
++              if (root)
++                await this.callbacks.commit(root, () => this.render.publish())
+             }
+           )
+         )
+@@ -404,7 +412,7 @@ export class SessionView {
+   ): Promise<void> {
+     if (!this.model || this.closed) return
+     const root = this.render.failed(this.model, key, epoch, generation)
+-    if (root) await this.callbacks.commit(root)
++    if (root) await this.callbacks.commit(root, () => this.render.publish())
+   }
+ 
+   private cancelPayloads(): void {
+--- a/frontend/lib/src/components/core/Block/Block.tsx
++++ b/frontend/lib/src/components/core/Block/Block.tsx
+@@ -16,6 +16,7 @@
+ 
+ import {
+   type JSX,
++  memo,
+   type ReactElement,
+   type ReactNode,
+   useContext,
+@@ -51,11 +52,16 @@ import Tabs, { type TabProps } from "~lib/components/elements/Tabs/Tabs"
+ import Form from "~lib/components/widgets/Form/Form"
+ import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
+ import { useScrollToBottom } from "~lib/hooks/useScrollToBottom"
++import {
++  SessionBlockNode,
++  SLOT_GROUP,
++} from "~lib/render-tree/SessionBlockNode"
+ import { notNullOrUndefined } from "~lib/util/utils"
+ 
+ import { GridContainer } from "./GridContainer"
+ import { RenderNodeVisitor } from "./RenderNodeVisitor"
+ import { SkeletonSlotContents } from "./SkeletonPlaceholders"
++import SlotRenderer, { MemoizedSlotGroup, slotKeys } from "./SlotRenderer"
+ import {
+   PRINT_BORDERED_COLUMN_CLASS,
+   StyledColumn,
+@@ -102,18 +108,8 @@ const ChildRenderer = (props: BlockPropsWithoutWidth): ReactNode => {
+   // All props are included in deps to satisfy exhaustive-deps lint rule.
+   // The singleton props (endpoints, widgetMgr, etc.) never change references,
+   // so including them doesn't cause unnecessary recomputation.
+-  const elements = useMemo(
+-    () =>
+-      RenderNodeVisitor.collectReactElements({
+-        node,
+-        widgetsDisabled,
+-        disableFullscreenMode,
+-        endpoints,
+-        widgetMgr,
+-        uploadClient,
+-        componentRegistry,
+-      }),
+-    [
++  const elements = useMemo(() => {
++    const blockProps = {
+       node,
+       widgetsDisabled,
+       disableFullscreenMode,
+@@ -121,8 +117,35 @@ const ChildRenderer = (props: BlockPropsWithoutWidth): ReactNode => {
+       widgetMgr,
+       uploadClient,
+       componentRegistry,
+-    ]
+-  )
++    }
++    // A session block renders each position through its slot: a node
++    // replaced at a position re-renders that position alone. A long block
++    // renders its positions in groups, so that React clones the fibers of
++    // one group rather than of every position.
++    if (node instanceof SessionBlockNode) {
++      if (node.children.length > SLOT_GROUP)
++        return node.groups.map(group => (
++          <MemoizedSlotGroup
++            key={group.key}
++            slots={group.slots}
++            {...blockProps}
++          />
++        ))
++      const keys = slotKeys(node.slots)
++      return node.slots.map((slot, index) => (
++        <SlotRenderer key={keys[index]} slot={slot} {...blockProps} />
++      ))
++    }
++    return RenderNodeVisitor.collectReactElements(blockProps)
++  }, [
++      node,
++      widgetsDisabled,
++      disableFullscreenMode,
++      endpoints,
++      widgetMgr,
++      uploadClient,
++      componentRegistry,
++  ])
+ 
+   return elements
+ }
+@@ -186,9 +209,11 @@ interface ContainerContentsWrapperProps extends BaseBlockProps {
+   heightConfig?: streamlit.HeightConfig.$Properties | null
+ }
+ 
+-export const ContainerContentsWrapper = (
++// Memoized: a session page whose root block is unchanged re-renders none
++// of it when the app's own state (a run's start or end) changes.
++export const ContainerContentsWrapper = memo(function ContainerContentsWrapper(
+   props: ContainerContentsWrapperProps
+-): ReactElement => {
++): ReactElement {
+   const parentContext = useContext(FlexContext)
+   const columnAlignment = props.node.deltaBlock.column?.verticalAlignment
+   const isColumn = notNullOrUndefined(props.node.deltaBlock.column)
+@@ -245,7 +270,7 @@ export const ContainerContentsWrapper = (
+       </StyledFlexContainerBlock>
+     </FlexContextProvider>
+   )
+-}
++})
+ 
+ interface FlexBoxContainerProps extends BaseBlockProps {
+   node: BlockNode
+--- /dev/null
++++ b/frontend/lib/src/components/core/Block/SlotRenderer.test.tsx
+@@ -0,0 +1,54 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++import { act, screen } from "@testing-library/react"
++
++import { Block as BlockProto } from "@streamlit/protobuf"
++
++import { mockEndpoints } from "~lib/mocks/mocks"
++import { SessionBlockNode } from "~lib/render-tree/SessionBlockNode"
++import { FAKE_SCRIPT_HASH, text } from "~lib/render-tree/test-utils"
++import { ScriptRunState } from "~lib/ScriptRunState"
++import { renderWithContexts } from "~lib/test_util"
++import { WidgetStateManager } from "~lib/WidgetStateManager"
++
++import { ContainerContentsWrapper } from "./Block"
++
++describe("a session block's slots", () => {
++  it("re-renders a replaced position alone, keeping its siblings' DOM", () => {
++    const block = new SessionBlockNode(
++      FAKE_SCRIPT_HASH,
++      [text("first"), text("second"), text("third")],
++      ["1", "2", "3"],
++      new BlockProto({ allowEmpty: true })
++    )
++    const widgetMgr = new WidgetStateManager({
++      sendRerunBackMsg: vi.fn(),
++      formsDataChanged: vi.fn(),
++    })
++    renderWithContexts(
++      <ContainerContentsWrapper
++        node={block}
++        endpoints={mockEndpoints()}
++        widgetMgr={widgetMgr}
++        widgetsDisabled={false}
++        uploadClient={{} as never}
++        componentRegistry={{} as never}
++        height="auto"
++        isRoot={true}
++      />,
++      { scriptRunContext: { scriptRunState: ScriptRunState.NOT_RUNNING } }
++    )
++    const first = screen.getByText("first")
++    const third = screen.getByText("third")
++    expect(screen.getByText("second")).toBeVisible()
++    // The projection replaces the middle position in place and notifies
++    // its slot, as it does inside the commit of a batch.
++    act(() => {
++      block.children[1] = text("replaced")
++      block.slots[1].notify()
++    })
++    expect(screen.getByText("replaced")).toBeVisible()
++    expect(screen.queryByText("second")).toBeNull()
++    expect(screen.getByText("first")).toBe(first)
++    expect(screen.getByText("third")).toBe(third)
++  })
++})
+--- /dev/null
++++ b/frontend/lib/src/components/core/Block/SlotRenderer.tsx
+@@ -0,0 +1,108 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++import {
++  memo,
++  type ReactElement,
++  useMemo,
++  useSyncExternalStore,
++} from "react"
++
++import { ElementNode } from "~lib/AppNode"
++import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
++import type { Slot } from "~lib/render-tree/SessionBlockNode"
++import { getDividerColors } from "~lib/theme/getColors"
++import { getElementId } from "~lib/util/utils"
++
++import type { BlockPropsWithoutWidth } from "./Block"
++import { RenderNodeVisitor } from "./RenderNodeVisitor"
++import { assignDividerColor } from "./utils"
++
++interface SlotRendererProps extends BlockPropsWithoutWidth {
++  slot: Slot
++}
++
++/** Renders the node at one position of a session block, and re-renders when
++ * the projection replaces that node: the block and the other positions do
++ * not. A heading replaced here takes its divider color the way the block's
++ * own render would have given it. */
++function SlotRenderer(props: SlotRendererProps): ReactElement {
++  const { slot, ...blockProps } = props
++  const current = useSyncExternalStore(slot.subscribe, slot.get)
++  const theme = useEmotionTheme()
++  const {
++    node,
++    widgetsDisabled,
++    disableFullscreenMode,
++    endpoints,
++    widgetMgr,
++    uploadClient,
++    componentRegistry,
++  } = blockProps
++  const elements = useMemo(() => {
++    const divider =
++      current instanceof ElementNode ? current.element.heading?.divider : ""
++    if (divider && !Object.values(getDividerColors(theme)).includes(divider))
++      assignDividerColor(node, theme)
++    const visitor = new RenderNodeVisitor({
++      node,
++      widgetsDisabled,
++      disableFullscreenMode,
++      endpoints,
++      widgetMgr,
++      uploadClient,
++      componentRegistry,
++    })
++    current.accept(visitor)
++    return visitor.reactElements
++  }, [
++    current,
++    theme,
++    node,
++    widgetsDisabled,
++    disableFullscreenMode,
++    endpoints,
++    widgetMgr,
++    uploadClient,
++    componentRegistry,
++  ])
++  return <>{elements}</>
++}
++
++const MemoizedSlotRenderer = memo(SlotRenderer)
++
++export default MemoizedSlotRenderer
++
++/** The React key of each slot: the element's ID when it has one, as the
++ * visitor's, so that a widget keeps its component across a move; otherwise
++ * the position's node key. A duplicate ID falls back to the node key. */
++export function slotKeys(slots: readonly Slot[]): string[] {
++  const seen = new Set<string>()
++  return slots.map(slot => {
++    const child = slot.get()
++    let key =
++      child instanceof ElementNode ? getElementId(child.element) : undefined
++    if (!key || seen.has(key)) key = `slot-${slot.key || slot.index}`
++    seen.add(key)
++    return key
++  })
++}
++
++interface SlotGroupProps extends BlockPropsWithoutWidth {
++  slots: readonly Slot[]
++}
++
++/** A group of consecutive positions: an update to one of them has React
++ * clone the fibers of this group and of the groups, not of every position
++ * of a long block. */
++function SlotGroup(props: SlotGroupProps): ReactElement {
++  const { slots, ...blockProps } = props
++  const keys = useMemo(() => slotKeys(slots), [slots])
++  return (
++    <>
++      {slots.map((slot, index) => (
++        <MemoizedSlotRenderer key={keys[index]} slot={slot} {...blockProps} />
++      ))}
++    </>
++  )
++}
++
++export const MemoizedSlotGroup = memo(SlotGroup)
+--- a/frontend/lib/src/index.ts
++++ b/frontend/lib/src/index.ts
+@@ -25,6 +25,7 @@ export {
+   TransientNode,
+   type AppNode,
+ } from "./AppNode"
++export { SessionBlockNode, Slot } from "./render-tree/SessionBlockNode"
+ export {
+   ContainerContentsWrapper,
+   VerticalBlock,
+@@ -251,6 +252,10 @@ export type { FormsData } from "./WidgetStateManager"
+ 
+ export { SessionRenderTree } from "./render-tree/SessionRenderTree"
+ 
+-export { postTask, cancelTask } from "./util/InteractionTasks"
++export {
++  postTask,
++  postDeferredTask,
++  cancelTask,
++} from "./util/InteractionTasks"
+ 
+ export { focusFirst } from "./util/BlitnoiRules"
+--- /dev/null
++++ b/frontend/lib/src/render-tree/SessionBlockNode.ts
+@@ -0,0 +1,103 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++import type { Block as BlockProto } from "@streamlit/protobuf"
++
++import type { AppNode } from "./AppNode.interface"
++import { BlockNode } from "./BlockNode"
++
++/** A position among a block's children that the block's renderer watches
++ * on its own: when the node at that position is replaced, only its renderer
++ * re-renders, not the block's, and not the page's. */
++export class Slot {
++  private readonly listeners = new Set<() => void>()
++
++  constructor(
++    private readonly block: BlockNode,
++    /** The position's index among the block's children. */
++    readonly index: number,
++    /** The session node key at this position: a stable React key. */
++    readonly key: string
++  ) {}
++
++  readonly subscribe = (listener: () => void): (() => void) => {
++    this.listeners.add(listener)
++    return () => {
++      this.listeners.delete(listener)
++    }
++  }
++
++  readonly get = (): AppNode => this.block.children[this.index]
++
++  /** Tells the renderers that the node at this position was replaced. */
++  notify(): void {
++    for (const listener of Array.from(this.listeners)) listener()
++  }
++}
++
++/** A run of consecutive slots rendered under one React component, so that
++ * an update to one position clones the fibers of its group and of the
++ * groups, not of every sibling. */
++export interface SlotGroup {
++  /** The node key of the group's first position: its React key. */
++  key: string
++  slots: Slot[]
++}
++
++/** How many children a block renders flat; above, in groups of about this
++ * many, split when they reach twice that. */
++export const SLOT_GROUP = 64
++
++/** A block of the session projection. Its children array is the stock one,
++ * read by every visitor, but the projection replaces a child in place and
++ * notifies that child's slot: a change deep in the page re-renders the
++ * changed node, not its ancestors nor its siblings. The block itself is
++ * rebuilt only when its own content or its set of children changes. */
++export class SessionBlockNode extends BlockNode {
++  private slotList?: Slot[]
++  private groupList?: SlotGroup[]
++
++  constructor(
++    activeScriptHash: string,
++    children: AppNode[],
++    /** The session node key of each child, in order. */
++    readonly childKeys: readonly string[],
++    deltaBlock?: BlockProto,
++    scriptRunId?: string,
++    fragmentId?: string,
++    /** The keys of the children that start a group: anchored to nodes, so
++     * that an insertion elsewhere moves no child to another group. */
++    private readonly groupStarts: ReadonlySet<string> = new Set()
++  ) {
++    super(activeScriptHash, children, deltaBlock, scriptRunId, fragmentId)
++  }
++
++  /** One slot per child, in order; created when a renderer first asks. */
++  get slots(): Slot[] {
++    this.slotList ??= this.children.map(
++      (_, index) => new Slot(this, index, this.childKeys[index] ?? "")
++    )
++    return this.slotList
++  }
++
++  /** The slots in groups: a group runs from one group start to the next,
++   * keyed by its start; children before the first start belong to the
++   * first group, so that an insertion at the front re-keys no group. */
++  get groups(): SlotGroup[] {
++    if (!this.groupList) {
++      const groups: Array<SlotGroup & { anchored: boolean }> = []
++      let current: (SlotGroup & { anchored: boolean }) | undefined
++      for (const slot of this.slots) {
++        const starts = this.groupStarts.has(slot.key)
++        if (!current || (starts && current.anchored)) {
++          current = { key: slot.key, slots: [], anchored: starts }
++          groups.push(current)
++        } else if (starts) {
++          current.key = slot.key
++          current.anchored = true
++        }
++        current.slots.push(slot)
++      }
++      this.groupList = groups.map(({ key, slots }) => ({ key, slots }))
++    }
++    return this.groupList
++  }
++}
+--- a/frontend/lib/src/render-tree/SessionRenderTree.test.ts
++++ b/frontend/lib/src/render-tree/SessionRenderTree.test.ts
+@@ -1,9 +1,10 @@
+ // Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
+-import { Element, Transient, blitnoi } from "@streamlit/protobuf"
++import { Block, Element, Transient, blitnoi } from "@streamlit/protobuf"
+ import { SessionState } from "@streamlit/connection"
+ import { SessionRenderTree } from "./SessionRenderTree"
+ import type { AppRoot } from "./AppRoot"
+ import { ElementNode } from "./ElementNode"
++import { SessionBlockNode } from "./SessionBlockNode"
+ import { TransientNode } from "./TransientNode"
+ 
+ const revision = (version: number): blitnoi.session.v1.Revision.$Properties => ({
+@@ -30,6 +31,9 @@ it("preserves element payloads and untouched root branches across keeps", () =>
+   const renderer = new SessionRenderTree()
+   renderer.setRun("main", "first")
+   const before = renderer.snapshot(state)
++  // The kept node is replaced in its block's children in place: the node
++  // the block held before is captured, the array is the same afterwards.
++  const kept = before.main.children[0] as ElementNode
+   const changed = state.apply({
+     baseVersion: 1,
+     revision: revision(2),
+@@ -37,19 +41,14 @@ it("preserves element payloads and untouched root branches across keeps", () =>
+   })
+   renderer.setRun("main", "second")
+   // The run is in progress: the projection waits for the run to last.
+-  expect(renderer.apply(state, changed).main.children[0]).toBe(
+-    before.main.children[0]
+-  )
++  expect(renderer.apply(state, changed).main.children[0]).toBe(kept)
+   const after = renderer.rebuildPending(state) as AppRoot
+   expect(after.sidebar).toBe(before.sidebar)
+-  expect((after.main.children[0] as ElementNode).element).toBe(
+-    (before.main.children[0] as ElementNode).element
+-  )
++  expect(after.main).toBe(before.main)
++  expect((after.main.children[0] as ElementNode).element).toBe(kept.element)
+   expect(after.main.children[0].scriptRunId).toBe("second")
+-  expect(before.main.children[0].scriptRunId).toBe("first")
+-  expect((after.main.children[0] as ElementNode).metadata).toBe(
+-    (before.main.children[0] as ElementNode).metadata
+-  )
++  expect(kept.scriptRunId).toBe("first")
++  expect((after.main.children[0] as ElementNode).metadata).toBe(kept.metadata)
+ })
+ 
+ it("leaves the projection of a kept node alone once the run has finished", () => {
+@@ -62,6 +61,7 @@ it("leaves the projection of a kept node alone once the run has finished", () =>
+   const renderer = new SessionRenderTree()
+   renderer.setRun("main", "first")
+   const before = renderer.snapshot(state)
++  const [kept0, kept1] = before.main.children
+   // A quick run: its start, its keeps and its finish in one update. Nothing
+   // is stale afterwards, so the kept nodes are not rebuilt or re-rendered.
+   const finished = state.apply({
+@@ -76,8 +76,8 @@ it("leaves the projection of a kept node alone once the run has finished", () =>
+   renderer.setRun("main", "second")
+   const after = renderer.apply(state, finished)
+   expect(finished.renewed).toEqual(new Set(["1", "2"]))
+-  expect(after.main.children[0]).toBe(before.main.children[0])
+-  expect(after.main.children[1]).toBe(before.main.children[1])
++  expect(after.main.children[0]).toBe(kept0)
++  expect(after.main.children[1]).toBe(kept1)
+   expect(state.nodes.get("1")?.runId).toBe("second")
+   // A run still in progress keeps its kept nodes' projections too, until it
+   // has lasted long enough for the stale fade to show: then they take the
+@@ -92,14 +92,14 @@ it("leaves the projection of a kept node alone once the run has finished", () =>
+   })
+   renderer.setRun("main", "third")
+   const partial = renderer.apply(state, running)
+-  expect(partial.main.children[0]).toBe(before.main.children[0])
+-  expect(partial.main.children[1]).toBe(before.main.children[1])
++  expect(partial.main.children[0]).toBe(kept0)
++  expect(partial.main.children[1]).toBe(kept1)
+   const rebuilt = renderer.rebuildPending(state) as AppRoot
+-  expect(rebuilt.main.children[0]).not.toBe(before.main.children[0])
++  expect(rebuilt.main.children[0]).not.toBe(kept0)
+   expect(rebuilt.main.children[0].scriptRunId).toBe("third")
+-  expect(rebuilt.main.children[1]).toBe(before.main.children[1])
++  expect(rebuilt.main.children[1]).toBe(kept1)
+   expect((rebuilt.main.children[0] as ElementNode).element).toBe(
+-    (before.main.children[0] as ElementNode).element
++    (kept0 as ElementNode).element
+   )
+   expect(renderer.rebuildPending(state)).toBeUndefined()
+   const later = state.apply({
+@@ -115,9 +115,11 @@ it("leaves the projection of a kept node alone once the run has finished", () =>
+     revision: revision(5),
+     operations: [{ runFinished: { status: 0, runId: "third" } }],
+   })
++  const rebuilt0 = rebuilt.main.children[0]
++  const long1 = long.main.children[1]
+   const ended = renderer.apply(state, done)
+-  expect(ended.main.children[0]).toBe(rebuilt.main.children[0])
+-  expect(ended.main.children[1]).toBe(long.main.children[1])
++  expect(ended.main.children[0]).toBe(rebuilt0)
++  expect(ended.main.children[1]).toBe(long1)
+ })
+ 
+ it("removes only explicit keys and follows server path compaction", () => {
+@@ -148,6 +150,7 @@ it("retains a transient anchor until the server removes it", () => {
+   })
+   const renderer = new SessionRenderTree()
+   const before = renderer.snapshot(state)
++  const anchor = before.main.children[0] as ElementNode
+   const changed = state.apply({
+     baseVersion: 1,
+     revision: revision(2),
+@@ -167,9 +170,7 @@ it("retains a transient anchor until the server removes it", () => {
+   const after = renderer.apply(state, changed)
+   const transient = after.main.children[0] as TransientNode
+   expect(transient).toBeInstanceOf(TransientNode)
+-  expect((transient.anchor as ElementNode).element).toBe(
+-    (before.main.children[0] as ElementNode).element
+-  )
++  expect((transient.anchor as ElementNode).element).toBe(anchor.element)
+   expect(transient.transientNodes).toHaveLength(1)
+ })
+ 
+@@ -213,6 +214,7 @@ it("invalidates sibling order for relocation and insertion, but retains unrelate
+   })
+   const renderer = new SessionRenderTree()
+   const before = renderer.snapshot(state)
++  const relocated = before.main.children[1] as ElementNode
+   const first = renderer.apply(
+     state,
+     state.apply({
+@@ -225,10 +227,11 @@ it("invalidates sibling order for relocation and insertion, but retains unrelate
+       ],
+     })
+   )
+-  const nodes = first.main.children as ElementNode[]
++  const nodes = [...first.main.children] as ElementNode[]
+   expect(nodes.map(n => n.element.markdown?.body)).toEqual(["same", "inserted"])
+   expect(nodes[0].metadata.deltaPath).toEqual([0, 0])
+-  expect((before.main.children[1] as ElementNode).metadata.deltaPath).toEqual([0, 1])
++  expect(relocated.metadata.deltaPath).toEqual([0, 1])
++  expect(first.main).not.toBe(before.main)
+   expect(first.sidebar).toBe(before.sidebar)
+   const next = renderer.apply(
+     state,
+@@ -303,3 +306,239 @@ it("hydrates an Arrow field fetched apart and keeps the previous element meanwhi
+   expect(element.dataframe?.columns).toBe("{\"x\":1}")
+   expect([...(element.dataframe?.arrowData?.data ?? [])]).toEqual([1, 2, 3, 4, 5])
+ })
++
++const block = (
++  key: number,
++  path: number[],
++  type: "flexContainer" | "tabContainer" | "tab" = "flexContainer"
++): blitnoi.session.v1.Node.$Properties => {
++  const properties = Block.create({
++    type,
++    ...(type === "tabContainer" ? { tabContainer: {} } : {}),
++    ...(type === "tab" ? { tab: { label: "t" } } : {}),
++    ...(type === "flexContainer" ? { flexContainer: {} } : {}),
++  })
++  return {
++    key,
++    path,
++    generation: 1,
++    runId: "first",
++    activeScriptHash: "main",
++    content: { kind: 1, data: Block.encode(properties).finish(), hash: type },
++  }
++}
++
++it("replaces a changed element in place and notifies its position only", () => {
++  const state = new SessionState()
++  state.replaceSnapshot({
++    protocolVersion: 1,
++    revision: revision(1),
++    nodes: [block(1, [0, 0]), node(2, [0, 0, 0]), node(3, [0, 0, 1]), node(4, [0, 1])],
++  })
++  const renderer = new SessionRenderTree()
++  renderer.setRun("main", "first")
++  const before = renderer.snapshot(state)
++  const main = before.main as SessionBlockNode
++  const inner = main.children[0] as SessionBlockNode
++  const sibling = inner.children[1]
++  const innerListener = vi.fn()
++  const outerListener = vi.fn()
++  inner.slots[0].subscribe(innerListener)
++  main.slots[0].subscribe(outerListener)
++  expect(inner.slots[0].key).toBe("2")
++  expect(main.childKeys).toEqual(["1", "4"])
++  const after = renderer.apply(
++    state,
++    state.apply({
++      baseVersion: 1,
++      revision: revision(2),
++      operations: [
++        { runStarted: { runId: "second" } },
++        { replace: { ...node(2, [0, 0, 0]), generation: 2, runId: "second", content: { kind: 0, data: content("changed"), hash: "changed" } } },
++        { keep: { keys: [3, 4], runId: "second", activeScriptHash: "main" } },
++        { runFinished: { status: 0, runId: "second" } },
++      ],
++    })
++  )
++  // The same root, the same blocks, the same siblings: the changed node
++  // took its position in place, and its slot is told at publish.
++  expect(after).toBe(before)
++  expect(after.main).toBe(main)
++  expect(main.children[0]).toBe(inner)
++  expect(inner.children[1]).toBe(sibling)
++  expect((inner.children[0] as ElementNode).element.markdown?.body).toBe("changed")
++  expect(inner.slots[0].get()).toBe(inner.children[0])
++  expect(innerListener).not.toHaveBeenCalled()
++  renderer.publish()
++  expect(innerListener).toHaveBeenCalledOnce()
++  expect(outerListener).not.toHaveBeenCalled()
++  renderer.publish()
++  expect(innerListener).toHaveBeenCalledOnce()
++})
++
++it("rebuilds the parent when a child changes shape or the parent reads its children", () => {
++  const state = new SessionState()
++  state.replaceSnapshot({
++    protocolVersion: 1,
++    revision: revision(1),
++    nodes: [
++      block(1, [0, 0]),
++      node(2, [0, 0, 0]),
++      block(3, [0, 1], "tabContainer"),
++      block(4, [0, 1, 0], "tab"),
++      node(5, [0, 1, 0, 0]),
++    ],
++  })
++  const renderer = new SessionRenderTree()
++  renderer.setRun("main", "first")
++  const before = renderer.snapshot(state)
++  const main = before.main as SessionBlockNode
++  const [inner, tabs] = main.children as SessionBlockNode[]
++  const tab = tabs.children[0] as SessionBlockNode
++  // A text passes through an empty position: nothing above is rebuilt.
++  const emptied = renderer.apply(
++    state,
++    state.apply({
++      baseVersion: 1,
++      revision: revision(2),
++      operations: [
++        {
++          replace: {
++            ...node(2, [0, 0, 0]),
++            generation: 2,
++            content: { kind: 0, data: Element.encode({ empty: {} }).finish(), hash: "e" },
++          },
++        },
++      ],
++    })
++  )
++  expect(emptied).toBe(before)
++  expect(main.children[0]).toBe(inner)
++  expect((inner.children[0] as ElementNode).element.type).toBe("empty")
++  // The empty position becomes a heading: the block that holds it is
++  // rebuilt, since the divider colors cycle over a block's headings; the
++  // root is not.
++  const shaped = renderer.apply(
++    state,
++    state.apply({
++      baseVersion: 2,
++      revision: revision(3),
++      operations: [
++        {
++          replace: {
++            ...node(2, [0, 0, 0]),
++            generation: 3,
++            content: { kind: 0, data: Element.encode({ heading: { body: "h", tag: "h1" } }).finish(), hash: "h" },
++          },
++        },
++      ],
++    })
++  )
++  expect(shaped).toBe(before)
++  expect(main.children[0]).not.toBe(inner)
++  expect(main.children[1]).toBe(tabs)
++  expect((main.children[0] as SessionBlockNode).childKeys).toEqual(["2"])
++  // A text in a tab changes: it takes its place in the tab, and nothing
++  // above is rebuilt.
++  const tabbed = renderer.apply(
++    state,
++    state.apply({
++      baseVersion: 3,
++      revision: revision(4),
++      operations: [
++        { replace: { ...node(5, [0, 1, 0, 0]), generation: 2, content: { kind: 0, data: content("changed"), hash: "changed" } } },
++      ],
++    })
++  )
++  expect(tabbed).toBe(before)
++  expect(main.children[1]).toBe(tabs)
++  expect(tabs.children[0]).toBe(tab)
++  expect((tab.children[0] as ElementNode).element.markdown?.body).toBe("changed")
++  // An element inserted in the tab rebuilds the tab, and the tab container
++  // reads its children itself, so it is rebuilt too; the root is not.
++  const grown = renderer.apply(
++    state,
++    state.apply({
++      baseVersion: 4,
++      revision: revision(5),
++      operations: [{ insert: { ...node(7, [0, 1, 0, 1]), content: { kind: 0, data: content("in tab"), hash: "in tab" } } }],
++    })
++  )
++  expect(grown).toBe(before)
++  expect(main.children[1]).not.toBe(tabs)
++  expect((main.children[1] as SessionBlockNode).children[0]).not.toBe(tab)
++  expect(((main.children[1] as SessionBlockNode).children[0] as SessionBlockNode).childKeys).toEqual(["5", "7"])
++  // An element inserted under the root rebuilds the root and the app root.
++  const inserted = renderer.apply(
++    state,
++    state.apply({
++      baseVersion: 5,
++      revision: revision(6),
++      operations: [{ insert: { ...node(6, [0, 2]), content: { kind: 0, data: content("new"), hash: "new" } } }],
++    })
++  )
++  expect(inserted).not.toBe(before)
++  expect(inserted.main).not.toBe(main)
++  expect((inserted.main as SessionBlockNode).childKeys).toEqual(["1", "3", "6"])
++  expect(inserted.main.children[1]).toBe(main.children[1])
++})
++
++it("groups the positions of a long block at node keys that survive insertions", () => {
++  const state = new SessionState()
++  const nodes = Array.from({ length: 200 }, (_, index) => node(index + 1, [0, index]))
++  state.replaceSnapshot({ protocolVersion: 1, revision: revision(1), nodes })
++  const renderer = new SessionRenderTree()
++  renderer.setRun("main", "first")
++  const before = renderer.snapshot(state).main as SessionBlockNode
++  expect(before.groups.map(group => [group.key, group.slots.length])).toEqual([
++    ["1", 64],
++    ["65", 64],
++    ["129", 72],
++  ])
++  // An insertion at the front grows the first group; the others keep their
++  // keys and their members.
++  const grown = renderer.apply(
++    state,
++    state.apply({
++      baseVersion: 1,
++      revision: revision(2),
++      operations: [
++        ...[...nodes].reverse().map(current => ({
++          relocate: { key: current.key, path: [0, (current.path?.[1] ?? 0) + 1] },
++        })),
++        { insert: { ...node(201, [0, 0]), content: { kind: 0, data: content("front"), hash: "front" } } },
++      ],
++    })
++  ).main as SessionBlockNode
++  expect(grown).not.toBe(before)
++  expect(grown.groups.map(group => [group.key, group.slots.length])).toEqual([
++    ["1", 65],
++    ["65", 64],
++    ["129", 72],
++  ])
++  expect(grown.groups[0].slots[0].key).toBe("201")
++  // A group that reaches twice the size is split at a new key.
++  const many = Array.from({ length: 70 }, (_, index) => ({
++    insert: { ...node(300 + index, [0, 1 + index]), content: { kind: 0, data: content("x"), hash: "x" } },
++  }))
++  const split = renderer.apply(
++    state,
++    state.apply({
++      baseVersion: 2,
++      revision: revision(3),
++      operations: [
++        ...[...state.nodes.values()]
++          .filter(current => current.path[1] >= 1)
++          .sort((a, b) => b.path[1] - a.path[1])
++          .map(current => ({ relocate: { key: current.key, path: [0, current.path[1] + 70] } })),
++        ...many,
++      ],
++    })
++  ).main as SessionBlockNode
++  expect(split.groups.map(group => [group.key, group.slots.length])).toEqual([
++    ["363", 71],
++    ["1", 64],
++    ["65", 64],
++    ["129", 72],
++  ])
++})
+--- a/frontend/lib/src/render-tree/SessionRenderTree.ts
++++ b/frontend/lib/src/render-tree/SessionRenderTree.ts
+@@ -1,6 +1,7 @@
+ // Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
+ import {
+   ArrowData,
++  blitnoi,
+   Block,
+   Dataframe,
+   Element,
+@@ -21,6 +22,7 @@ import { AppRoot } from "./AppRoot"
+ import { type AppNode } from "./AppNode.interface"
+ import { BlockNode } from "./BlockNode"
+ import { ElementNode } from "./ElementNode"
++import { SessionBlockNode, type Slot, SLOT_GROUP } from "./SessionBlockNode"
+ import { TransientNode } from "./TransientNode"
+ 
+ const samePath = (a: number[], b: number[]): boolean =>
+@@ -74,17 +76,40 @@ function setField(element: Element, path: number[], bytes: Uint8Array): boolean
+   return false
+ }
+ 
+-/** Builds immutable renderer nodes from authoritative server operations.
+- * Reuses unchanged subtrees and element objects. No component knows this wire
+- * format, and the browser never infers stale-element removal from a run ID.
+- */
++/** Builds renderer nodes from authoritative server operations.
++ *
++ * The projection is a tree of stock nodes, so that every visitor reads it
++ * as it reads the legacy one, but a change is published where it happened:
++ * a replaced node takes its position in its parent's children array in
++ * place, and the parent's `Slot` for that position tells the one renderer
++ * that watches it. The parent is rebuilt only when its own content or its
++ * set of children changes, when a child changes shape (an element type, a
++ * block type, a transient appearing: what stock code reads off a block's
++ * children), or when it reads its children itself (tabs). A run that
++ * replaces one element of a page of ten thousand re-renders one element.
++ *
++ * No component knows this wire format, and the browser never infers
++ * stale-element removal from a run ID. */
+ export class SessionRenderTree {
+   private readonly paths = new Map<string, number[]>()
++  private readonly keysByPath = new Map<string, string>()
+   private readonly children = new Map<string, Map<number, string>>()
+   private readonly childOrder = new Map<string, string[]>()
+   private readonly decoded = new Map<string, Decoded>()
+   private readonly rendered = new Map<string, AppNode>()
+-  private readonly roots: BlockNode[] = []
++  /** What stock code can read off a rendered node without rendering it:
++   * the element's type, the block's type, a transient's presence. */
++  private readonly shapes = new Map<string, string>()
++  private readonly roots: SessionBlockNode[] = []
++  /** The children that start a slot group, by block path: anchored to node
++   * keys and kept across the block's rebuilds, so that a child inserted or
++   * removed elsewhere leaves the other groups, and their React keys, as
++   * they are; a group that grows past twice `SLOT_GROUP` is split. */
++  private readonly groupStarts = new Map<string, Set<string>>()
++  private root?: AppRoot
++  private rootLogo: Logo | null = null
++  /** The slots whose node was replaced since the last `publish`. */
++  private readonly touched = new Set<Slot>()
+   private mainScriptHash = ""
+   private runId = ""
+   private logo: Logo | null = null
+@@ -121,22 +146,35 @@ export class SessionRenderTree {
+ 
+   reset(): void {
+     this.paths.clear()
++    this.keysByPath.clear()
+     this.children.clear()
+     this.childOrder.clear()
+     this.decoded.clear()
+     this.rendered.clear()
++    this.shapes.clear()
++    this.groupStarts.clear()
+     this.roots.length = 0
++    this.root = undefined
++    this.touched.clear()
+     this.pending.clear()
+     this.longRun = false
+   }
+ 
++  /** Notifies the renderers of the positions `apply` replaced in place:
++   * called inside the React flush that commits the batch, so that the
++   * replaced nodes and the batch's other state render as one commit. */
++  publish(): void {
++    const slots = Array.from(this.touched)
++    this.touched.clear()
++    for (const slot of slots) slot.notify()
++  }
++
+   apply(model: SessionState, update: AppliedSessionUpdate): AppRoot {
+-    const dirty = new Set<string>()
++    /** The keys whose projection is rebuilt in this pass. */
++    const rebuild = new Set<string>()
++    /** The paths of the blocks (or roots) whose set of children changed. */
++    const reordered = new Set<string>()
+     const dirtyRoots = new Set<number>()
+-    const invalidate = (path: number[]): void => {
+-      dirtyRoots.add(path[0])
+-      for (let depth = 2; depth <= path.length; depth++) dirty.add(path.slice(0, depth).join("/"))
+-    }
+     // A node kept by a run that this update leaves in progress would show as
+     // stale next to the run's own output, so its projection takes the new
+     // run identity, but only once the run has lasted long enough for the
+@@ -154,7 +192,7 @@ export class SessionRenderTree {
+       for (const key of update.renewed) {
+         const node = model.nodes.get(key)
+         if (!node || !this.rendered.has(key)) continue
+-        if (this.longRun) invalidate(node.path)
++        if (this.longRun) rebuild.add(key)
+         else this.pending.add(key)
+       }
+     }
+@@ -163,25 +201,29 @@ export class SessionRenderTree {
+       const previous = this.paths.get(key)
+       const next = model.nodes.get(key)
+       if (previous && (!next || !samePath(previous, next.path))) {
+-        invalidate(previous)
+         const parent = previous.slice(0, -1).join("/")
++        reordered.add(parent)
+         const children = this.children.get(parent)
+         children?.delete(previous[previous.length - 1])
+         if (!children?.size) this.children.delete(parent)
+         this.childOrder.delete(parent)
+         this.childOrder.delete(previous.join("/"))
++        this.groupStarts.delete(previous.join("/"))
++        this.keysByPath.delete(previous.join("/"))
+         this.paths.delete(key)
+       }
+     }
+     for (const key of update.removed) {
+       this.decoded.delete(key)
+       this.rendered.delete(key)
++      this.shapes.delete(key)
+     }
+     for (const key of update.changed) {
+       const node = model.nodes.get(key)
+       if (!node) continue
+       if (!this.paths.has(key)) {
+         this.paths.set(key, node.path)
++        this.keysByPath.set(node.path.join("/"), key)
+         const parent = node.path.slice(0, -1).join("/")
+         let children = this.children.get(parent)
+         if (!children) {
+@@ -190,10 +232,41 @@ export class SessionRenderTree {
+         }
+         children.set(node.path[node.path.length - 1], key)
+         this.childOrder.delete(parent)
++        reordered.add(parent)
+       }
+-      invalidate(node.path)
++      rebuild.add(key)
+     }
+-    const renderChildren = (path: string): AppNode[] => {
++    // A block whose set of children changed is rebuilt with the new set;
++    // a rebuilt node whose shape changed, or whose parent reads its children
++    // itself, rebuilds its parent too, up to the root at most.
++    const worklist = [...rebuild]
++    for (const path of reordered) {
++      const key = this.keysByPath.get(path)
++      if (key && !rebuild.has(key)) {
++        rebuild.add(key)
++        worklist.push(key)
++      }
++    }
++    for (let key = worklist.pop(); key !== undefined; key = worklist.pop()) {
++      const node = model.nodes.get(key)
++      if (!node) continue
++      const changedShape = this.shapes.get(key) !== this.shapeOf(key, node)
++      const parentPath = node.path.slice(0, -1)
++      if (parentPath.length === 1) {
++        if (changedShape) dirtyRoots.add(parentPath[0])
++        continue
++      }
++      const parentKey = this.keysByPath.get(parentPath.join("/"))
++      const parent = parentKey ? model.nodes.get(parentKey) : undefined
++      if (!parentKey || !parent) continue
++      const parentReads = Boolean(this.decode(parentKey, parent).block?.tabContainer)
++      if ((changedShape || parentReads) && !rebuild.has(parentKey)) {
++        rebuild.add(parentKey)
++        worklist.push(parentKey)
++      }
++    }
++    const built = new Set<string>()
++    const childOrder = (path: string): string[] => {
+       let order = this.childOrder.get(path)
+       if (!order) {
+         order = [...(this.children.get(path)?.entries() ?? [])]
+@@ -201,19 +274,48 @@ export class SessionRenderTree {
+           .map(([, key]) => key)
+         this.childOrder.set(path, order)
+       }
+-      return order.map(key => render(key))
++      return order
++    }
++    const groupStarts = (path: string, keys: string[]): Set<string> => {
++      let starts = this.groupStarts.get(path)
++      if (!starts) {
++        starts = new Set()
++        this.groupStarts.set(path, starts)
++      }
++      const present = new Set(keys)
++      for (const key of starts) if (!present.has(key)) starts.delete(key)
++      if (keys.length > SLOT_GROUP) {
++        // A group runs to the next start, the first one from the front.
++        let seen = false
++        let start = 0
++        for (let index = 0; index <= keys.length; index++) {
++          const boundary =
++            index === keys.length || (seen && starts.has(keys[index]))
++          seen ||= index < keys.length && starts.has(keys[index])
++          if (!boundary) continue
++          while (index - start > 2 * SLOT_GROUP) {
++            start += SLOT_GROUP
++            starts.add(keys[start])
++          }
++          start = index
++        }
++        if (!seen) starts.add(keys[0])
++      }
++      return starts
+     }
+     const render = (key: string): AppNode => {
+       const node = model.nodes.get(key)
+       if (!node) throw new Error("missing_node")
+       const path = node.path.join("/")
+       const previous = this.rendered.get(key)
+-      if (previous && !dirty.has(path)) return previous
++      if (previous && (!rebuild.has(key) || built.has(key))) return previous
++      built.add(key)
+       const decoded = this.decode(key, node)
+       let anchor: AppNode | undefined
+       if (node.content) {
+         if (node.content.kind === 1) {
+-          anchor = new BlockNode(
++          const keys = decoded.failed ? [] : childOrder(path)
++          anchor = new SessionBlockNode(
+             node.activeScriptHash,
+             decoded.failed
+               ? [
+@@ -224,10 +326,12 @@ export class SessionRenderTree {
+                     node.activeScriptHash
+                   ),
+                 ]
+-              : renderChildren(path),
++              : keys.map(render),
++            keys,
+             decoded.block ?? Block.create({}),
+             node.runId,
+-            node.fragmentId
++            node.fragmentId,
++            groupStarts(path, keys)
+           )
+         } else {
+           anchor = new ElementNode(
+@@ -269,25 +373,79 @@ export class SessionRenderTree {
+         )
+       }
+       this.rendered.set(key, rendered)
++      this.shapes.set(key, this.shapeOf(key, node))
+       return rendered
+     }
++    let rootsChanged = false
+     for (let index = 0; index < 4; index++) {
+-      if (!this.roots[index] || dirtyRoots.has(index)) {
+-        this.roots[index] = new BlockNode(
++      const path = String(index)
++      if (!this.roots[index] || dirtyRoots.has(index) || reordered.has(path)) {
++        const keys = childOrder(path)
++        this.roots[index] = new SessionBlockNode(
+           this.mainScriptHash,
+-          renderChildren(String(index)),
++          keys.map(render),
++          keys,
+           Block.create({ allowEmpty: true }),
+-          this.runId
++          this.runId,
++          undefined,
++          groupStarts(path, keys)
+         )
++        rootsChanged = true
+       }
+     }
+-    let root = new AppRoot(this.mainScriptHash, new BlockNode(this.mainScriptHash, [...this.roots]))
+-    if (this.logo)
+-      root = root.appRootWithLogo(this.logo, {
+-        activeScriptHash: this.mainScriptHash,
+-        scriptRunId: this.runId,
+-      })
+-    return root
++    // What was rebuilt under a parent that was not takes its place in that
++    // parent's children, in place, and the position's slot is told.
++    for (const key of rebuild) {
++      const node = model.nodes.get(key)
++      if (!node) continue
++      const fresh = render(key)
++      const parentPath = node.path.slice(0, -1)
++      const parentText = parentPath.join("/")
++      let parent: SessionBlockNode | undefined
++      if (parentPath.length === 1) {
++        if (dirtyRoots.has(parentPath[0]) || reordered.has(parentText)) continue
++        parent = this.roots[parentPath[0]]
++      } else {
++        const parentKey = this.keysByPath.get(parentText)
++        if (!parentKey || rebuild.has(parentKey)) continue
++        const block = this.rendered.get(parentKey)
++        parent = block instanceof SessionBlockNode ? block : undefined
++      }
++      if (!parent) continue
++      const index = childOrder(parentText).indexOf(key)
++      if (index < 0 || parent.children[index] === fresh) continue
++      parent.children[index] = fresh
++      this.touched.add(parent.slots[index])
++    }
++    if (!this.root || rootsChanged || this.rootLogo !== this.logo) {
++      let root = new AppRoot(
++        this.mainScriptHash,
++        new BlockNode(this.mainScriptHash, [...this.roots])
++      )
++      if (this.logo)
++        root = root.appRootWithLogo(this.logo, {
++          activeScriptHash: this.mainScriptHash,
++          scriptRunId: this.runId,
++        })
++      this.root = root
++      this.rootLogo = this.logo
++    }
++    return this.root
++  }
++
++  /** What stock code reads off a block's children without rendering them,
++   * and so must see through the block's own render: a block's type (tabs,
++   * chat messages), a chat input's presence (the app view's autoscroll), a
++   * heading's (the divider colors cycle over a block's headings). Every
++   * other element, a transient and an empty position render through their
++   * slot alone: a result that passes through `st.empty()` between two runs
++   * re-renders its position, not the page. */
++  private shapeOf(key: string, node: SessionNode): string {
++    const decoded = this.decode(key, node)
++    if (node.content?.kind === blitnoi.session.v1.Content.Kind.BLOCK)
++      return `block:${decoded.block?.type ?? ""}`
++    const type = decoded.element?.type
++    return type === "chatInput" || type === "heading" ? type : "element"
+   }
+ 
+   /** The run has lasted long enough for its kept nodes to fade as stale:
+--- a/frontend/lib/src/util/InteractionTasks.test.ts
++++ b/frontend/lib/src/util/InteractionTasks.test.ts
+@@ -1,26 +1,80 @@
+ import { waitFor } from "@testing-library/react"
+-import { cancelTask, postTask } from "./InteractionTasks"
++import { cancelTask, postDeferredTask, postTask } from "./InteractionTasks"
++
++const pointer = (type: string): void => {
++  const event = new Event(type)
++  Object.defineProperty(event, "pointerId", { value: 42 })
++  document.dispatchEvent(event)
++}
+ 
+ describe("interaction tasks", () => {
+-  it("retains a drag preview until release and cancels abandoned work", async () => {
++  it("holds work until the release and cancels abandoned work", async () => {
+     const commit = vi.fn()
+     const abandoned = vi.fn()
+     const ordinary = vi.fn()
+-    const pointer = (type: string): void => {
+-      const event = new Event(type)
+-      Object.defineProperty(event, "pointerId", { value: 42 })
+-      document.dispatchEvent(event)
+-    }
+     pointer("pointerdown")
+     postTask(commit, true)
+     postTask(commit, true)
+     postTask(abandoned, true)
+     cancelTask(abandoned)
+     postTask(ordinary)
+-    await waitFor(() => expect(ordinary).toHaveBeenCalledOnce())
++    await Promise.resolve()
++    expect(ordinary).not.toHaveBeenCalled()
+     expect(commit).not.toHaveBeenCalled()
+     pointer("pointerup")
+     await waitFor(() => expect(commit).toHaveBeenCalledOnce())
++    expect(ordinary).toHaveBeenCalledOnce()
+     expect(abandoned).not.toHaveBeenCalled()
+   })
++
++  it("flushes a posted task before the next task, in posting order", async () => {
++    // The rerun a click asks for must not wait for a task boundary, which
++    // Chromium holds back until the frame after an input has rendered.
++    const order: string[] = []
++    const timer = new Promise<void>(resolve =>
++      setTimeout(() => {
++        order.push("timer")
++        resolve()
++      }, 0)
++    )
++    postTask(() => order.push("first"))
++    postTask(() => order.push("second"))
++    expect(order).toEqual([])
++    await Promise.resolve()
++    expect(order).toEqual(["first", "second"])
++    await timer
++    expect(order).toEqual(["first", "second", "timer"])
++  })
++
++  it("settles work posted during a press at the click that ends it", async () => {
++    // A field's blur on the press and the button's trigger on the click
++    // are one flush: the blur's task waits for the click's handlers.
++    const order: string[] = []
++    pointer("pointerdown")
++    postTask(() => order.push("blur"))
++    await Promise.resolve()
++    expect(order).toEqual([])
++    pointer("pointerup")
++    await Promise.resolve()
++    expect(order).toEqual([])
++    document.body.addEventListener("click", () => order.push("trigger"), {
++      once: true,
++    })
++    document.body.dispatchEvent(new Event("click", { bubbles: true }))
++    expect(order).toEqual(["trigger", "blur"])
++    // A release without a click settles in a task of its own.
++    pointer("pointerdown")
++    postTask(() => order.push("released"))
++    pointer("pointerup")
++    await waitFor(() => expect(order).toEqual(["trigger", "blur", "released"]))
++  })
++
++  it("keeps a task boundary for deferred work", async () => {
++    const order: string[] = []
++    postDeferredTask(() => order.push("deferred"))
++    postTask(() => order.push("posted"))
++    await Promise.resolve()
++    expect(order).toEqual(["posted"])
++    await waitFor(() => expect(order).toEqual(["posted", "deferred"]))
++  })
+ })
+--- a/frontend/lib/src/util/InteractionTasks.ts
++++ b/frontend/lib/src/util/InteractionTasks.ts
+@@ -1,25 +1,61 @@
+-/** Task boundaries preserve blur/click ordering without nested timer clamping. */
++/** Interaction work runs at the end of the event that asked for it.
++ *
++ * A widget's commit (a trigger, a debounced edit) is posted here and flushed
++ * in a microtask: at the end of the current task, after every handler of
++ * the event has run, before the browser renders. Posting it as a task
++ * instead (a timer, a message port) lets Chromium defer it until the frame
++ * that follows a discrete input has rendered, which costs most of a frame
++ * before the rerun is even sent.
++ *
++ * Work posted while a pointer is down waits for the gesture: it settles at
++ * the end of the click that ends it, or in a task of its own when no click
++ * follows (a drag released elsewhere, a pointer lost to a frame). A field's
++ * blur on the press and the button's trigger on the click are therefore one
++ * flush, and one rerun, as they are when a task boundary holds them. A task
++ * posted as an `interaction` (a drag's preview) waits for the release even
++ * when other work settles first. `postDeferredTask` keeps the task boundary,
++ * for work that must see every message of the current task first.
++ */
+ type Task = () => void
+ const queued = new Set<Task>()
++const held = new Set<Task>()
++const deferred = new Set<Task>()
+ const gestures = new Set<Task>()
+ const pointers = new Set<number>()
+-let channel: MessageChannel | undefined
++let listening = false
+ let scheduled = false
+-function initialize(): MessageChannel {
+-  if (channel) return channel
+-  channel = new MessageChannel()
+-  channel.port1.onmessage = (): void => {
+-    scheduled = false
+-    const batch = Array.from(queued)
+-    queued.clear()
+-    for (const task of batch) {
+-      try {
+-        task()
+-      } catch (error) {
+-        globalThis.reportError(error)
+-      }
++let deferredScheduled = false
++let settling = false
++let channel: MessageChannel | undefined
++
++function run(batch: Set<Task>): void {
++  const tasks = Array.from(batch)
++  batch.clear()
++  for (const task of tasks) {
++    try {
++      task()
++    } catch (error) {
++      globalThis.reportError(error)
+     }
+   }
++}
++
++/** Runs what the gesture held, once: at the click that ends it, or in the
++ * task that follows the release. */
++function settle(): void {
++  settling = false
++  if (!pointers.size) run(held)
++}
++
++function scheduleSettle(): void {
++  if (settling) return
++  settling = true
++  postDeferredTask(settle)
++}
++
++function listen(): void {
++  if (listening || typeof document === "undefined") return
++  listening = true
+   document.addEventListener(
+     "pointerdown",
+     event => pointers.add(event.pointerId),
+@@ -28,32 +64,62 @@ function initialize(): MessageChannel {
+   const release = (event?: PointerEvent): void => {
+     if (event) pointers.delete(event.pointerId)
+     else pointers.clear()
+-    if (!pointers.size) {
+-      for (const task of gestures) postTask(task)
+-      gestures.clear()
+-    }
++    if (pointers.size) return
++    for (const task of gestures) held.add(task)
++    gestures.clear()
++    if (held.size) scheduleSettle()
+   }
+   document.addEventListener("pointerup", release, true)
+   document.addEventListener("pointercancel", release, true)
+   globalThis.addEventListener("blur", () => release())
+-  return channel
++  // After the click's own handlers: the window is the last to hear it.
++  globalThis.addEventListener("click", () => {
++    if (held.size) settle()
++  })
+ }
++
+ export function postTask(task: Task, interaction = false): void {
+-  const scheduler = initialize()
+-  if (interaction && pointers.size) {
+-    gestures.add(task)
++  listen()
++  if (pointers.size) {
++    if (interaction) gestures.add(task)
++    else {
++      held.add(task)
++      scheduleSettle()
++    }
+     return
+   }
+   queued.add(task)
+   if (!scheduled) {
+     scheduled = true
+-    scheduler.port2.postMessage(0)
++    queueMicrotask(() => {
++      scheduled = false
++      run(queued)
++    })
++  }
++}
++
++/** Runs `task` in a task of its own, after the current one and whatever
++ * the browser has queued with it. */
++export function postDeferredTask(task: Task): void {
++  deferred.add(task)
++  if (deferredScheduled) return
++  deferredScheduled = true
++  if (!channel) {
++    channel = new MessageChannel()
++    channel.port1.onmessage = (): void => {
++      deferredScheduled = false
++      run(deferred)
++    }
+   }
++  channel.port2.postMessage(0)
+ }
++
+ export function cancelTask(task: Task): void {
+   gestures.delete(task)
++  held.delete(task)
+   queued.delete(task)
++  deferred.delete(task)
+ }
+ 
+ // Listen before the first gesture, even if it precedes the first queued task.
+-if (typeof document !== "undefined") initialize()
++listen()

@@ -1,0 +1,530 @@
+--- a/frontend/app/src/App.tsx
++++ b/frontend/app/src/App.tsx
+@@ -330,6 +330,20 @@ declare global {
+   }
+ }
+ 
++/** What the page says of a command the server rejected, by its code; a code
++ * of no known meaning is shown as it is. */
++function rejectionMessage(code: string): string {
++  switch (code) {
++    case "resource_exhausted":
++      return "The server could not hold this action now. Wait for the actions in progress to complete, then try again."
++    case "value_unavailable":
++    case "invalid_value":
++      return "The data this action sends did not reach the server. Try again."
++    default:
++      return code
++  }
++}
++
+ export class App extends PureComponent<Props, State> {
+   private blitnoiVersion = ""
+   private sessionProtocolEnabled = false
+@@ -832,7 +846,9 @@ export class App extends PureComponent<Props, State> {
+             outcome.status ===
+             SessionProto.blitnoi.session.v1.CommandOutcome.Status.REJECTED
+           )
+-            this.showError("Action rejected", { message: outcome.code })
++            this.showError("Action rejected", {
++              message: rejectionMessage(outcome.code),
++            })
+         },
+         heartbeat: () => this.handleHeartbeatAck(),
+         failed: code => {
+@@ -2983,7 +2999,9 @@ export class App extends PureComponent<Props, State> {
+           message:
+             error instanceof Error && error.message === "resource_exhausted"
+               ? "Too many actions are waiting for the server. Wait for them to complete, then try again."
+-              : `The session is not ready for this action (${String(
++              : error instanceof Error && error.message === "value_too_large"
++                ? "This action sends more data than the server accepts (server.maxMessageSize)."
++                : `The session is not ready for this action (${String(
+                   error instanceof Error ? error.message : error
+                 )}). Try again in a moment.`,
+         })
+--- a/frontend/connection/src/SessionTransport.test.ts
++++ b/frontend/connection/src/SessionTransport.test.ts
+@@ -1,4 +1,7 @@
+ // Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++import { blake3 } from "@noble/hashes/blake3.js"
++import { bytesToHex } from "@noble/hashes/utils.js"
++
+ import { blitnoi, WidgetState } from "@streamlit/protobuf"
+ 
+ import { contentHash, integer } from "./SessionState"
+@@ -1124,3 +1127,205 @@ it("offers pushed content and hands each body over before the update that refere
+   expect(callbacks.failed).not.toHaveBeenCalled()
+   client.close()
+ })
++
++describe("widget values sent apart", () => {
++  function welcomeApart(valueBytes = 200_000_000, generation = 1): ArrayBuffer {
++    return frame({
++      connectionGeneration: generation,
++      welcome: {
++        protocolVersion: 1,
++        capabilities: ["value_references"],
++        sessionId: "session",
++        ticket: "ticket",
++        clientInstanceId: "client",
++        connectionGeneration: generation,
++        current: { epoch: "epoch", version: 0 },
++        limits: { ...limits, valueBytes },
++      },
++    })
++  }
++  async function settle(): Promise<void> {
++    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
++  }
++  const image = { id: "flow", jsonValue: `"${"A".repeat(100_000)}"` }
++  const commands = (
++    sent: blitnoi.session.v1.ClientFrame[]
++  ): blitnoi.session.v1.Command[] =>
++    sent.flatMap(value =>
++      value.command ? [protocol.Command.create(value.command)] : []
++    )
++
++  it("offers to send values apart", () => {
++    const { sent } = setup()
++    expect(sent[0]?.hello?.capabilities).toContain("value_references")
++  })
++
++  it("stores a value larger than a frame before the command that references it, keeping the order", async () => {
++    const { client, sent } = setup()
++    await client.receive(welcomeApart())
++    let answer: (response: Response) => void = () => undefined
++    const fetchValue = vi.fn(
++      () =>
++        new Promise<Response>(resolve => {
++          answer = resolve
++        })
++    )
++    client.fetchValue = fetchValue
++    client.send({
++      rerunScript: {
++        widgetStates: { widgets: [image, { id: "small", intValue: 1 }] },
++      },
++    })
++    client.send({
++      rerunScript: { widgetStates: { widgets: [{ id: "small", intValue: 2 }] } },
++    })
++    // Nothing goes before the value is stored, nor behind it.
++    expect(commands(sent)).toHaveLength(0)
++    expect(fetchValue).toHaveBeenCalledTimes(1)
++    const encoded = WidgetState.encode(image).finish()
++    const body = new Uint8Array(
++      encoded.buffer,
++      encoded.byteOffset,
++      encoded.byteLength
++    )
++    const hash = bytesToHex(blake3(body))
++    const [url, init] = fetchValue.mock.lastCall as unknown as [URL, RequestInit]
++    expect(String(url)).toBe(`https://app.example/_blitnoi/blob/epoch/${hash}`)
++    expect(init.method).toBe("PUT")
++    expect(init.headers).toMatchObject({
++      "X-Blitnoi-Session": "session",
++      "X-Blitnoi-Ticket": "ticket",
++    })
++    answer(new Response(null, { status: 204 }))
++    await settle()
++    const [first, second] = commands(sent)
++    expect(Number(first?.seq)).toBe(1)
++    expect(first?.values).toEqual([
++      expect.objectContaining({ widgetId: "flow", hash, event: false }),
++    ])
++    expect(Number(first?.values[0]?.size)).toBe(body.length)
++    expect(first?.rerun?.widgetStates?.widgets?.map(w => w.id)).toEqual([
++      "small",
++    ])
++    expect(Number(second?.seq)).toBe(2)
++    expect(second?.values).toEqual([])
++    // The command stays small: it counts as the server counts it.
++    expect(protocol.Command.encode(first).finish().length).toBeLessThan(1024)
++  })
++
++  it("marks a value sent apart that is an event", async () => {
++    const { client, sent } = setup()
++    await client.receive(welcomeApart())
++    client.fetchValue = vi.fn(() =>
++      Promise.resolve(new Response(null, { status: 204 }))
++    )
++    client.send({
++      rerunScript: {
++        widgetStates: {
++          widgets: [
++            { id: "chat", stringTriggerValue: { data: "B".repeat(70_000) } },
++          ],
++        },
++      },
++    })
++    await settle()
++    expect(commands(sent)[0]?.values[0]?.event).toBe(true)
++  })
++
++  it("tries again while the server cannot take the value, then sends the command anyway", async () => {
++    const { client, sent } = setup()
++    await client.receive(welcomeApart())
++    const fetchValue = vi.fn(() =>
++      Promise.resolve(new Response(null, { status: 503 }))
++    )
++    client.fetchValue = fetchValue
++    client.send({ rerunScript: { widgetStates: { widgets: [image] } } })
++    await vi.runAllTimersAsync()
++    expect(fetchValue).toHaveBeenCalledTimes(3)
++    // The server rejects it (value_unavailable), which the page reports.
++    expect(commands(sent)).toHaveLength(1)
++    // A refusal that waiting would not change is not tried again.
++    fetchValue.mockClear()
++    fetchValue.mockImplementation(() =>
++      Promise.resolve(new Response(null, { status: 400 }))
++    )
++    client.send({
++      rerunScript: {
++        widgetStates: { widgets: [{ ...image, jsonValue: `"${"C".repeat(70_000)}"` }] },
++      },
++    })
++    await vi.runAllTimersAsync()
++    expect(fetchValue).toHaveBeenCalledTimes(1)
++    expect(commands(sent)).toHaveLength(2)
++  })
++
++  it("stores the value again after a reconnection, before the command goes again", async () => {
++    const { client, sent } = setup()
++    await client.receive(welcomeApart())
++    const fetchValue = vi.fn(() =>
++      Promise.resolve(new Response(null, { status: 204 }))
++    )
++    client.fetchValue = fetchValue
++    client.send({ rerunScript: { widgetStates: { widgets: [image] } } })
++    await settle()
++    const original = commands(sent)[0]
++    client.close()
++    client.open(bytes => sent.push(protocol.ClientFrame.decode(bytes)))
++    const before = sent.length
++    let answer: (response: Response) => void = () => undefined
++    fetchValue.mockImplementation(
++      () =>
++        new Promise<Response>(resolve => {
++          answer = resolve
++        })
++    )
++    await client.receive(welcomeApart(200_000_000, 2))
++    expect(fetchValue).toHaveBeenCalledTimes(2)
++    expect(commands(sent.slice(before))).toHaveLength(0)
++    answer(new Response(null, { status: 204 }))
++    await settle()
++    expect(commands(sent.slice(before))).toEqual([original])
++  })
++
++  it("refuses a value larger than the server takes before anything goes", async () => {
++    const { client, sent } = setup()
++    await client.receive(welcomeApart(80_000))
++    client.fetchValue = vi.fn()
++    expect(() =>
++      client.send({
++        rerunScript: {
++          widgetStates: {
++            widgets: [{ id: "flow", jsonValue: "D".repeat(90_000) }],
++          },
++        },
++      })
++    ).toThrow("value_too_large")
++    expect(client.fetchValue).not.toHaveBeenCalled()
++    expect(commands(sent)).toHaveLength(0)
++    // The sequence was not taken.
++    client.send({ rerunScript: { queryString: "next" } })
++    expect(Number(commands(sent)[0]?.seq)).toBe(1)
++  })
++
++  it("sends values inline to a server that does not take them apart, within the pending bytes", async () => {
++    const { client, sent } = setup()
++    await client.receive(welcome())
++    client.fetchValue = vi.fn()
++    client.send({ rerunScript: { widgetStates: { widgets: [image] } } })
++    expect(client.fetchValue).not.toHaveBeenCalled()
++    expect(commands(sent)[0]?.rerun?.widgetStates?.widgets?.[0]?.id).toBe(
++      "flow"
++    )
++    // A command beyond the pending bytes alone cannot go at all: that is
++    // its size, not a queue to wait for.
++    expect(() =>
++      client.send({
++        rerunScript: {
++          widgetStates: {
++            widgets: [{ id: "flow", jsonValue: "E".repeat(2_100_000) }],
++          },
++        },
++      })
++    ).toThrow("value_too_large")
++  })
++})
+--- a/frontend/connection/src/SessionTransport.ts
++++ b/frontend/connection/src/SessionTransport.ts
+@@ -1,4 +1,7 @@
+ // Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++import { blake3 } from "@noble/hashes/blake3.js"
++import { bytesToHex } from "@noble/hashes/utils.js"
++
+ import {
+   type BackMsg,
+   blitnoi,
+@@ -108,6 +111,31 @@ const DEFAULT_OUTCOME_AGE_MS = 120_000
+ const DEFAULT_MAX_NODES = 20_000
+ const DEFAULT_MAX_PATH_DEPTH = 64
+ 
++/** A widget value stored on the server ahead of the command that
++ * references it: its encoded `WidgetState`, named by its BLAKE3. */
++interface ValueBody {
++  hash: string
++  body: Uint8Array
++}
++
++/** Attempts at storing a value, a quarter of a second apart, then doubling:
++ * past them the command goes anyway, and the server's rejection
++ * (`value_unavailable`) tells the page. */
++const VALUE_ATTEMPTS = 3
++
++/** A widget value that is an event of its rerun only, as the server tells
++ * one (`blitnoi_delta::is_event`): a click, a submission, a chat entry or a
++ * component's trigger. */
++function isEvent(widget: WidgetState.$Properties): boolean {
++  return (
++    widget.triggerValue === true ||
++    (widget.stringTriggerValue !== undefined &&
++      widget.stringTriggerValue !== null) ||
++    (widget.chatInputValue !== undefined && widget.chatInputValue !== null) ||
++    (widget.jsonTriggerValue !== undefined && widget.jsonTriggerValue !== null)
++  )
++}
++
+ function safeNumber(
+   value: number | { toString(): string } | null | undefined
+ ): number {
+@@ -145,8 +173,21 @@ export class SessionTransport {
+       at: number
+       full: BackMsg.$Properties | undefined
+       rerun: boolean
++      /** The widget values the command sent apart, and whether the server
++       * has them: the command goes on the socket once it has. */
++      values?: ValueBody[]
++      stored?: boolean
+     }
+   >()
++  /** Commands waiting for the values of one of them to be stored, in
++   * sequence order: none goes before those ahead of it (S-17). */
++  private outbox: number[] = []
++  /** The server stores widget values larger than a frame apart from their
++   * commands (`value_references`): the value goes on a request of its own,
++   * the command carries a reference, and both stay within the limits. */
++  valueReferences = false
++  /** Stores a value: `fetch`, which tests replace. */
++  fetchValue: typeof fetch = (input, init) => fetch(input, init)
+   private commandBytes = 0
+   private resynchronizations = 0
+   private resynchronizing = false
+@@ -372,6 +413,7 @@ export class SessionTransport {
+             "http_content",
+             "widget_patch",
+             "pushed_content",
++            "value_references",
+           ],
+           sessionId: this.identity.session,
+           expiredSessionId: this.identity.session ? "" : this.expiredSession,
+@@ -396,6 +438,8 @@ export class SessionTransport {
+     this.connected = false
+     this.sender = undefined
+     this.staging = undefined
++    // The next welcome sends again what had not gone.
++    this.outbox = []
+     if (this.ackTimer) clearTimeout(this.ackTimer)
+     this.ackTimer = undefined
+   }
+@@ -626,12 +670,15 @@ export class SessionTransport {
+       clientStorage: message.blitnoiClientStorage ?? null,
+     }
+     let full: BackMsg.$Properties | undefined
++    let values: ValueBody[] = []
+     if (message.rerunScript) {
+       const patch = fullState ? undefined : this.patchFor(message.rerunScript)
+       if (patch) {
+         command.widgetPatch = patch
+         full = message
+       } else command.rerun = message.rerunScript
++      values = this.setApart(command)
++      if (values.length > 0) full = message
+     } else if (message.stopScript !== undefined && message.stopScript !== null)
+       command.stop = message.stopScript
+     else if (message.clearCache !== undefined && message.clearCache !== null)
+@@ -653,22 +700,146 @@ export class SessionTransport {
+     else if (!message.blitnoiClientStorage)
+       throw new Error("unsupported_command")
+     const bytes = protocol.Command.encode(command).finish()
++    // The server counts the same: the encoded commands without an outcome.
++    const pendingBytes = safeNumber(this.limits.pendingCommandBytes)
++    if (bytes.length > pendingBytes) throw new Error("value_too_large")
+     if (
+       this.commands.size >= this.limits.pendingCommands ||
+-      this.commandBytes + bytes.length >
+-        safeNumber(this.limits.pendingCommandBytes) ||
++      this.commandBytes + bytes.length > pendingBytes ||
+       this.nextSequence >= Number.MAX_SAFE_INTEGER
+     ) {
+       throw new Error("resource_exhausted")
+     }
+-    this.commands.set(this.nextSequence++, {
++    const seq = this.nextSequence++
++    this.commands.set(seq, {
+       bytes,
+       at: Date.now(),
+       full,
+       rerun: Boolean(message.rerunScript),
++      ...(values.length > 0 ? { values, stored: false } : {}),
+     })
+     this.commandBytes += bytes.length
+-    this.sendFrame({ command })
++    if (values.length === 0 && this.outbox.length === 0) {
++      this.sendFrame({ command })
++      return
++    }
++    this.outbox.push(seq)
++    this.store(seq)
++    this.flushOutbox()
++  }
++
++  /** Moves out of the command the widget values larger than a frame, which
++   * the server takes apart (`value_references`): the command references
++   * them, and they are stored first. A value beyond what the server takes
++   * at all is refused here, before anything goes.
++   */
++  private setApart(
++    command: blitnoi.session.v1.Command.$Properties
++  ): ValueBody[] {
++    const limit = safeNumber(this.limits.valueBytes)
++    const widgets =
++      command.rerun?.widgetStates?.widgets ?? command.widgetPatch?.changes
++    if (!this.valueReferences || limit === 0 || !widgets) return []
++    const kept: WidgetState.$Properties[] = []
++    const values: ValueBody[] = []
++    const references: blitnoi.session.v1.ValueReference.$Properties[] = []
++    for (const widget of widgets) {
++      const encoded = WidgetState.encode(widget).finish()
++      // The encoder may hand out a buffer of another realm; the hash wants
++      // this one's.
++      const body = new Uint8Array(
++        encoded.buffer,
++        encoded.byteOffset,
++        encoded.byteLength
++      )
++      if (body.length <= this.limits.frameBytes) {
++        kept.push(widget)
++        continue
++      }
++      if (body.length > limit) throw new Error("value_too_large")
++      const hash = bytesToHex(blake3(body))
++      values.push({ hash, body })
++      references.push({
++        widgetId: widget.id ?? "",
++        hash,
++        size: body.length,
++        event: isEvent(widget),
++      })
++    }
++    if (values.length === 0) return []
++    // Copies: the message stays whole, for a rerun sent again in full.
++    if (command.rerun)
++      command.rerun = { ...command.rerun, widgetStates: { widgets: kept } }
++    else if (command.widgetPatch)
++      command.widgetPatch = { ...command.widgetPatch, changes: kept }
++    command.values = references
++    return values
++  }
++
++  /** Stores the values of the command `seq`, then lets it go. A value the
++   * server would not take still lets it go: its rejection tells the page. */
++  private store(seq: number): void {
++    const entry = this.commands.get(seq)
++    if (!entry?.values) return
++    entry.stored = false
++    const connection = this.connection
++    void Promise.all(entry.values.map(value => this.storeValue(value)))
++      .catch(() => undefined)
++      .then(() => {
++        if (connection !== this.connection || this.commands.get(seq) !== entry)
++          return
++        entry.stored = true
++        this.flushOutbox()
++      })
++  }
++
++  private async storeValue({ hash, body }: ValueBody): Promise<void> {
++    const scope = this.scope
++    const url = new URL(
++      `_blitnoi/blob/${encodeURIComponent(scope.epoch || "session")}/${hash}`,
++      this.baseURL
++    )
++    for (let attempt = 1; ; attempt += 1) {
++      let retry = true
++      try {
++        const response = await this.fetchValue(url, {
++          method: "PUT",
++          body: new Blob([body as BlobPart]),
++          credentials: "same-origin",
++          redirect: "error",
++          cache: "no-store",
++          headers: {
++            "Content-Type": "application/octet-stream",
++            "X-Blitnoi-Session": scope.session,
++            "X-Blitnoi-Ticket": scope.ticket,
++            "X-Blitnoi-Tab": scope.tab,
++          },
++        })
++        if (response.ok) return
++        retry = response.status === 429 || response.status >= 500
++      } catch {
++        // The network: tried again.
++      }
++      if (!retry || attempt >= VALUE_ATTEMPTS)
++        throw new Error("value_unavailable")
++      await new Promise(resolve => {
++        // eslint-disable-next-line no-restricted-globals -- A retry's delay, outside React.
++        setTimeout(resolve, 250 * 2 ** (attempt - 1))
++      })
++    }
++  }
++
++  /** Sends the commands of the outbox in their order, up to the first whose
++   * values are not stored yet. */
++  private flushOutbox(): void {
++    while (this.outbox.length > 0) {
++      const seq = this.outbox[0]
++      const entry = this.commands.get(seq)
++      if (entry?.values && entry.stored !== true) return
++      this.outbox.shift()
++      if (entry)
++        this.sendFrame({ command: protocol.Command.decode(entry.bytes) })
++    }
+   }
+ 
+   private sendFrame(
+@@ -753,6 +924,7 @@ export class SessionTransport {
+       const welcome = protocol.Welcome.create(frame.welcome)
+       this.httpDataframes = welcome.capabilities.includes("http_dataframes")
+       this.widgetPatches = welcome.capabilities.includes("widget_patch")
++      this.valueReferences = welcome.capabilities.includes("value_references")
+       const generation = safeNumber(welcome.connectionGeneration)
+       if (
+         generation === 0 ||
+@@ -877,7 +1049,11 @@ export class SessionTransport {
+         resend.push(command)
+       }
+       this.nextSequence = accepted + resend.length + 1
+-      for (const command of resend) this.sendFrame({ command })
++      // In their order, each once the values it sent apart are stored
++      // again: the server may not hold them any more.
++      this.outbox = resend.map(command => safeNumber(command.seq))
++      for (const seq of this.outbox) this.store(seq)
++      this.flushOutbox()
+       // After the resends: an outcome callback may send another command.
+       for (const outcome of lost) this.callbacks.outcome(outcome)
+       this.callbacks.welcome(welcome)

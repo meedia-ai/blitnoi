@@ -1,0 +1,250 @@
+# Builds Blitnoï's wheels for Linux (x86_64 and aarch64), macOS (Intel and
+# Apple silicon) and Windows (x86_64), and its sdist, and publishes them on
+# PyPI when a tag vX.Y.Z is pushed and the repository variable PYPI_PUBLISH
+# is "true" (Settings > Secrets and variables > Actions > Variables).
+# Without it, or run by hand (workflow_dispatch), it builds and checks them,
+# and publishes nothing: the wheels stay as the run's artifacts.
+# docs/building.md tells how a release is made.
+#
+# The assets every wheel carries are platform-independent and built once, on
+# Linux: the frontend built from Streamlit's sources, the launchers of
+# `blitnoi bundle` for Linux and Windows, and the browser wheel of
+# `blitnoi pack`. Each wheel job puts them in python/blitnoi/, where
+# pyproject.toml's [tool.maturin] include finds them, and builds the native
+# module for one platform and one Python.
+#
+# PyPI takes the files through trusted publishing: the project's publisher is
+# this repository, this workflow and the `pypi` environment.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The Pyodide release the browser wheel is built for, and the Emscripten
+  # it pins (scripts/build-wasm-wheel.sh).
+  PYODIDE_VERSION: "314.0.7"
+  EMSCRIPTEN_VERSION: "5.0.3"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      rust: ${{ steps.version.outputs.rust }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: version
+        name: The tag names the workspace's version
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # The toolchain the wheels are built with: rust-toolchain.toml's.
+          echo "rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME, but Cargo.toml says $version"
+            exit 1
+          fi
+
+  frontends:
+    name: Frontends
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - id: node
+        run: echo "version=$(sed -n 's/^NODE_VERSION=//p' frontend/SOURCE)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+      - run: python scripts/build-session-frontend.py
+      - name: Stage
+        run: |
+          mkdir -p assets/python/blitnoi
+          cp -r frontend/build-session assets/python/blitnoi/_frontend_session
+      - uses: actions/upload-artifact@v7
+        with:
+          name: assets-frontends
+          path: assets/
+          if-no-files-found: error
+
+  launchers:
+    name: Launchers
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      # The toolchain of rust-toolchain.toml, with its musl target.
+      - run: rustup toolchain install
+      - run: sudo apt-get install --no-install-recommends -y musl-tools
+      # Linux's, static with musl; Windows', cross-compiled with MinGW-w64 in
+      # the container of scripts/docker/windows.Dockerfile.
+      - run: scripts/build-launcher.sh linux windows
+      - name: Stage
+        run: |
+          mkdir -p assets/python/blitnoi
+          cp -r python/blitnoi/_bundle_assets assets/python/blitnoi/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: assets-launchers
+          path: assets/
+          if-no-files-found: error
+
+  browser-wheel:
+    name: Browser wheel
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      # The toolchain of rust-toolchain.toml, with its Emscripten target.
+      - run: rustup toolchain install
+      - name: Pyodide's cross-build environment and Emscripten
+        run: |
+          python -m venv .venv-pyodide
+          .venv-pyodide/bin/pip install pyodide-build
+          .venv-pyodide/bin/pyodide xbuildenv install "$PYODIDE_VERSION"
+          git clone --depth 1 https://github.com/emscripten-core/emsdk "$RUNNER_TEMP/emsdk"
+          (cd "$RUNNER_TEMP/emsdk" && ./emsdk install "$EMSCRIPTEN_VERSION" && ./emsdk activate "$EMSCRIPTEN_VERSION")
+      - run: scripts/build-wasm-wheel.sh .venv-pyodide "$RUNNER_TEMP/emsdk"
+      - name: Stage
+        run: |
+          mkdir -p assets/python/blitnoi/_browser_assets
+          cp -r python/blitnoi/_browser_assets/wheels assets/python/blitnoi/_browser_assets/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: assets-browser-wheel
+          path: assets/
+          if-no-files-found: error
+
+  wheels:
+    name: Wheel ${{ matrix.platform.name }} ${{ matrix.python }}
+    needs: [version, frontends, launchers, browser-wheel]
+    runs-on: ${{ matrix.platform.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each on a runner of its own architecture: the smoke test runs the
+        # wheel it built.
+        platform:
+          - { name: linux-x86_64, runner: ubuntu-24.04 }
+          - { name: linux-aarch64, runner: ubuntu-24.04-arm }
+          - { name: macos-x86_64, runner: macos-15-intel }
+          - { name: macos-arm64, runner: macos-15 }
+          - { name: windows-x86_64, runner: windows-2025 }
+        python: ["3.11", "3.12", "3.13", "3.14", "3.15", "3.14t", "3.15t"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: assets-*
+          merge-multiple: true
+          path: .
+      - uses: actions/setup-python@v6
+        id: python
+        with:
+          python-version: ${{ matrix.python }}
+      # In the manylinux container, which has its own interpreters.
+      - name: Build (manylinux_2_28)
+        if: runner.os == 'Linux'
+        uses: PyO3/maturin-action@v1
+        with:
+          rust-toolchain: ${{ needs.version.outputs.rust }}
+          manylinux: "2_28"
+          args: --release --out dist --interpreter python${{ matrix.python }}
+      - name: Build
+        if: runner.os != 'Linux'
+        uses: PyO3/maturin-action@v1
+        with:
+          rust-toolchain: ${{ needs.version.outputs.rust }}
+          args: --release --out dist --interpreter ${{ steps.python.outputs.python-path }}
+      - name: Smoke test
+        shell: bash
+        run: |
+          python -m venv "$RUNNER_TEMP/smoke"
+          if [ "$RUNNER_OS" = Windows ]; then bin="$RUNNER_TEMP/smoke/Scripts"; else bin="$RUNNER_TEMP/smoke/bin"; fi
+          "$bin/python" -m pip install dist/*.whl
+          cd "$RUNNER_TEMP" && "$bin/python" "$GITHUB_WORKSPACE/scripts/smoke-wheel.py"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheel-${{ matrix.platform.name }}-${{ matrix.python }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  sdist:
+    name: sdist
+    needs: [version, frontends, launchers, browser-wheel]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      # The sdist carries the assets too: a wheel built from it serves the
+      # same frontend as the published wheels.
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: assets-*
+          merge-multiple: true
+          path: .
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+      - name: Contents
+        run: |
+          tar -tzf dist/*.tar.gz > "$RUNNER_TEMP/contents"
+          for path in python/blitnoi/_frontend_session/index.html frontend/SOURCE; do
+            grep -q "/$path\$" "$RUNNER_TEMP/contents" || { echo "::error::the sdist has no $path"; exit 1; }
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    name: Publish on PyPI
+    if: startsWith(github.ref, 'refs/tags/v') && vars.PYPI_PUBLISH == 'true'
+    needs: [version, wheels, sdist]
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/project/blitnoi/${{ needs.version.outputs.version }}/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: "{wheel-*,sdist}"
+          merge-multiple: true
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    name: GitHub release
+    if: startsWith(github.ref, 'refs/tags/v') && vars.PYPI_PUBLISH == 'true'
+    needs: [version, publish]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: "{wheel-*,sdist}"
+          merge-multiple: true
+          path: dist
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --title "Blitnoï $VERSION" \
+            --notes "See [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/$GITHUB_REF_NAME/CHANGELOG.md)."

@@ -1,0 +1,362 @@
+--- a/frontend/app/src/App.tsx
++++ b/frontend/app/src/App.tsx
+@@ -821,7 +821,9 @@ export class App extends PureComponent<Props, State> {
+           )
+             this.showError("Action outcome unknown", {
+               message:
+-                "The server restarted while handling this action. Check its result before trying again.",
++                outcome.code === "expired"
++                  ? "This action's result was no longer kept when the page reconnected. Check its result before trying again."
++                  : "The server restarted while handling this action. Check its result before trying again.",
+             })
+           else if (
+             outcome.status ===
+--- a/frontend/connection/src/SessionTransport.test.ts
++++ b/frontend/connection/src/SessionTransport.test.ts
+@@ -1,5 +1,5 @@
+ // Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
+-import { blitnoi } from "@streamlit/protobuf"
++import { blitnoi, WidgetState } from "@streamlit/protobuf"
+ 
+ import { contentHash, integer } from "./SessionState"
+ import { type SessionCallbacks, SessionTransport } from "./SessionTransport"
+@@ -419,42 +419,94 @@ it("resynchronizes on a base mismatch a bounded number of times", async () => {
+   expect(client.state.revision.version).toBeDefined()
+ })
+ 
++function resume(welcome: blitnoi.session.v1.Welcome.$Properties): ArrayBuffer {
++  return frame({
++    connectionGeneration: 2,
++    welcome: {
++      protocolVersion: 1,
++      sessionId: "session",
++      ticket: "ticket",
++      clientInstanceId: "client",
++      connectionGeneration: 2,
++      current: { epoch: "epoch", version: 0 },
++      limits,
++      ...welcome,
++    },
++  })
++}
++
+ it("does not resend commands the server accepted, and drops stale ones", async () => {
+   vi.setSystemTime(new Date("2026-10-05T10:00:00Z"))
+   const { client, callbacks, sent } = setup()
+   await client.receive(welcome())
+-  client.send({ rerunScript: {} })
+-  client.send({ rerunScript: {} })
++  client.send({ rerunScript: { queryString: "a" } })
++  client.send({ rerunScript: { queryString: "b" } })
+   vi.setSystemTime(new Date("2026-10-05T10:03:00Z"))
+-  client.send({ rerunScript: {} })
++  client.send({ rerunScript: { queryString: "c" } })
+   expect(sent.filter(value => value.command)).toHaveLength(3)
+   client.close()
+   client.open(bytes => sent.push(protocol.ClientFrame.decode(bytes)))
+   const before = sent.length
++  await client.receive(resume({ acceptedSeq: 1, retainedSeqs: [1] }))
++  // Sequence 1 was accepted (its outcome comes on the outcome lane);
++  // sequence 2 is older than the outcome retention; sequence 3 is resent in
++  // its place, since the server expects 2 next.
++  const resent = sent.slice(before).flatMap(value => value.command ?? [])
++  expect(resent.map(command => Number(command.seq))).toEqual([2])
++  expect(resent[0]?.rerun?.queryString).toBe("c")
++  expect(callbacks.outcome).toHaveBeenCalledTimes(1)
++  const outcome = vi.mocked(callbacks.outcome).mock.lastCall?.[0]
++  expect(Number(outcome?.seq)).toBe(2)
++  expect(outcome?.status).toBe(protocol.CommandOutcome.Status.REJECTED)
++  expect(outcome?.code).toBe("expired")
++  // Sequences go on from there, without a hole.
++  client.send({ rerunScript: { queryString: "d" } })
++  expect(Number(sent.at(-1)?.command?.seq)).toBe(3)
++  // The renumbered command's outcome settles it.
+   await client.receive(
+     frame({
+       connectionGeneration: 2,
+-      welcome: {
+-        protocolVersion: 1,
+-        sessionId: "session",
+-        ticket: "ticket",
++      outcome: {
+         clientInstanceId: "client",
+-        connectionGeneration: 2,
+-        current: { epoch: "epoch", version: 0 },
+-        limits,
+-        acceptedSeq: 1,
++        seq: 2,
++        deliverySeq: 2,
++        status: protocol.CommandOutcome.Status.COMPLETED,
+       },
+     })
+   )
+-  // Sequence 1 was accepted (its outcome comes on the outcome lane);
+-  // sequence 2 is older than the outcome retention; sequence 3 is resent.
+-  const resent = sent.slice(before).filter(value => value.command)
+-  expect(resent.map(value => Number(value.command?.seq))).toEqual([3])
++  client.close()
++  client.open(bytes => sent.push(protocol.ClientFrame.decode(bytes)))
++  const again = sent.length
++  await client.receive(resume({ acceptedSeq: 2, retainedSeqs: [1] }))
++  expect(
++    sent
++      .slice(again)
++      .flatMap(value => value.command ?? [])
++      .map(c => c.rerun?.queryString)
++  ).toEqual(["d"])
++})
++
++it("settles accepted commands whose outcome expired as unknown", async () => {
++  const { client, callbacks, sent } = setup()
++  await client.receive(welcome())
++  client.send({ rerunScript: { queryString: "a" } })
++  client.send({ rerunScript: { queryString: "b" } })
++  client.close()
++  client.open(bytes => sent.push(protocol.ClientFrame.decode(bytes)))
++  const before = sent.length
++  // Both were accepted; the server no longer holds the first one's result,
++  // which would never arrive on the outcome lane.
++  await client.receive(resume({ acceptedSeq: 2, retainedSeqs: [2] }))
++  expect(sent.slice(before).filter(value => value.command)).toHaveLength(0)
+   expect(callbacks.outcome).toHaveBeenCalledTimes(1)
+   const outcome = vi.mocked(callbacks.outcome).mock.lastCall?.[0]
+-  expect(Number(outcome?.seq)).toBe(2)
+-  expect(outcome?.status).toBe(protocol.CommandOutcome.Status.REJECTED)
++  expect(Number(outcome?.seq)).toBe(1)
++  expect(outcome?.status).toBe(protocol.CommandOutcome.Status.OUTCOME_UNKNOWN)
+   expect(outcome?.code).toBe("expired")
++  // Its place in the pending queue is free: only the second one waits.
++  for (let index = 0; index < limits.pendingCommands - 1; index += 1)
++    client.send({ rerunScript: {} })
++  expect(() => client.send({ rerunScript: {} })).toThrow("resource_exhausted")
+ })
+ 
+ it("asks the server to close the connection for the debug disconnect", async () => {
+@@ -611,6 +663,81 @@ describe("widget patches", () => {
+     client.close()
+   })
+ 
++  it("does not resend a stale patch behind a later rerun", async () => {
++    // 32 went as full state behind the patch of 31: resending 31 after it
++    // would leave the server on the older value.
++    const { client, sent, callbacks } = await replicated(["widget_patch"])
++    const age = (
++      value: number,
++      extra: WidgetState.$Properties[] = []
++    ): void => {
++      client.send({
++        rerunScript: {
++          widgetStates: {
++            widgets: [
++              ...widgets.map((widget, index) =>
++                index === 1 ? { id: "age", intValue: value } : widget
++              ),
++              ...extra,
++            ],
++          },
++        },
++      })
++    }
++    age(31)
++    age(32)
++    const stale = async (seq: number, delivery: number): Promise<void> => {
++      await client.receive(
++        frame({
++          connectionGeneration: 1,
++          outcome: {
++            clientInstanceId: "client",
++            seq,
++            deliverySeq: delivery,
++            status: protocol.CommandOutcome.Status.REJECTED,
++            code: "widget_base_stale",
++          },
++        })
++      )
++    }
++    await stale(1, 1)
++    expect(sent.filter(value => value.command)).toHaveLength(2)
++    expect(callbacks.outcome).not.toHaveBeenCalled()
++    // A click in the stale patch is not lost: it goes again with the newer
++    // values, and without the later rerun's own events.
++    await client.receive(
++      frame({
++        connectionGeneration: 1,
++        outcome: {
++          clientInstanceId: "client",
++          seq: 2,
++          deliverySeq: 2,
++          status: protocol.CommandOutcome.Status.COMPLETED,
++        },
++      })
++    )
++    age(33, [{ id: "save", triggerValue: true }])
++    age(34, [{ id: "other", triggerValue: true }])
++    await stale(3, 3)
++    const commands = sent.flatMap(value => value.command ?? [])
++    expect(commands).toHaveLength(5)
++    expect(commands[2]?.widgetPatch).toBeTruthy()
++    const resent = commands[4]
++    expect(Number(resent?.seq)).toBe(5)
++    const values = new Map(
++      resent?.rerun?.widgetStates?.widgets?.map(widget => [
++        widget.id,
++        WidgetState.create(widget),
++      ])
++    )
++    expect(Number(values.get("age")?.intValue)).toBe(34)
++    expect(values.get("save")?.triggerValue).toBe(true)
++    expect(values.has("other")).toBe(false)
++    // Neither rejection reached the app; only the completion did.
++    expect(callbacks.outcome).toHaveBeenCalledOnce()
++    client.close()
++  })
++
+   it("resends the full state under a new sequence when the base is stale", async () => {
+     const { client, sent, callbacks } = await replicated(["widget_patch"])
+     const changed = widgets.map((widget, index) =>
+--- a/frontend/connection/src/SessionTransport.ts
++++ b/frontend/connection/src/SessionTransport.ts
+@@ -586,6 +586,51 @@ export class SessionTransport {
+     return patched < whole ? patch : undefined
+   }
+ 
++  /** What goes again for a patch rejected as stale. A rerun sent after it
++   * carries the whole state of its time, newer than the patch's values:
++   * resent after it, they would undo it. Then only the patch's events go
++   * again, with that newer state; without events nothing does, the patch
++   * being superseded (`undefined`). With no later rerun, the patch itself. */
++  private restale(
++    stale: BackMsg.$Properties,
++    seq: number
++  ): BackMsg.$Properties | undefined {
++    let latest: ClientState.$Properties | undefined
++    for (const [later, entry] of this.commands)
++      if (later > seq && entry.rerun)
++        latest =
++          entry.full?.rerunScript ??
++          protocol.Command.decode(entry.bytes).rerun ??
++          undefined
++    if (!latest) return stale
++    const event = (widget: WidgetState.$Properties): boolean =>
++      [
++        "triggerValue",
++        "stringTriggerValue",
++        "chatInputValue",
++        "jsonTriggerValue",
++      ].includes(WidgetState.create(widget).value ?? "")
++    const events = (stale.rerunScript?.widgetStates?.widgets ?? []).filter(
++      event
++    )
++    if (events.length === 0) return undefined
++    const ids = new Set(events.map(widget => widget.id))
++    return {
++      ...stale,
++      rerunScript: {
++        ...stale.rerunScript,
++        widgetStates: {
++          widgets: [
++            ...(latest.widgetStates?.widgets ?? []).filter(
++              widget => !event(widget) && !ids.has(widget.id)
++            ),
++            ...events,
++          ],
++        },
++      },
++    }
++  }
++
+   send(message: BackMsg.$Properties, fullState = false): void {
+     if (message.appHeartbeat) {
+       this.sendFrame({ heartbeat: true })
+@@ -762,10 +807,6 @@ export class SessionTransport {
+         ticket: welcome.ticket,
+         tab: this.identity.tab,
+       }
+-      this.nextSequence = Math.max(
+-        this.nextSequence,
+-        safeNumber(welcome.acceptedSeq) + 1
+-      )
+       this.effectHandled = Math.max(
+         this.effectHandled,
+         safeNumber(welcome.handledEffect)
+@@ -796,31 +837,56 @@ export class SessionTransport {
+       this.resynchronizing = false
+       this.resynchronizations = 0
+       // Commands the server accepted are not submitted again (S-24): their
+-      // outcomes arrive on the outcome lane. A command unaccepted for longer
+-      // than the outcome retention is not resent either: its result could
+-      // no longer be told apart from an expired one (S-18).
++      // outcomes arrive on the outcome lane, unless expiry removed them first;
++      // those the welcome does not name as retained will never come. A
++      // command unaccepted for longer than the outcome retention is not
++      // resent either, as an interaction too old to replay (S-18). The others
++      // follow the accepted sequence without a hole: those after a dropped
++      // one are renumbered, their sequence being part of their bytes.
+       const accepted = safeNumber(welcome.acceptedSeq)
++      const retained = new Set(welcome.retainedSeqs.map(safeNumber))
+       const age = this.limits.outcomeAgeMs || DEFAULT_OUTCOME_AGE_MS
+-      // A copy: an expired command's outcome callback may send another,
+-      // which this loop must not resend.
++      const lost: blitnoi.session.v1.CommandOutcome[] = []
++      const resend: blitnoi.session.v1.Command[] = []
++      // A copy: the map is rebuilt in sequence order.
+       // oxlint-disable-next-line unicorn/no-useless-spread
+-      for (const [seq, entry] of [...this.commands]) {
+-        if (seq <= accepted) continue
+-        if (Date.now() - entry.at > age) {
++      const entries = [...this.commands]
++      this.commands.clear()
++      for (const [seq, entry] of entries) {
++        if (seq <= accepted && retained.has(seq)) {
++          this.commands.set(seq, entry)
++          continue
++        }
++        if (seq <= accepted || Date.now() - entry.at > age) {
+           this.commandBytes -= entry.bytes.length
+-          this.commands.delete(seq)
+-          this.callbacks.outcome(
++          lost.push(
+             protocol.CommandOutcome.create({
+               clientInstanceId: this.client,
+               seq,
+-              status: protocol.CommandOutcome.Status.REJECTED,
++              status:
++                seq <= accepted
++                  ? protocol.CommandOutcome.Status.OUTCOME_UNKNOWN
++                  : protocol.CommandOutcome.Status.REJECTED,
+               code: "expired",
+             })
+           )
+           continue
+         }
+-        this.sendFrame({ command: protocol.Command.decode(entry.bytes) })
++        const next = accepted + resend.length + 1
++        const command = protocol.Command.decode(entry.bytes)
++        let { bytes } = entry
++        if (seq !== next) {
++          command.seq = next
++          bytes = protocol.Command.encode(command).finish()
++          this.commandBytes += bytes.length - entry.bytes.length
++        }
++        this.commands.set(next, { ...entry, bytes })
++        resend.push(command)
+       }
++      this.nextSequence = accepted + resend.length + 1
++      for (const command of resend) this.sendFrame({ command })
++      // After the resends: an outcome callback may send another command.
++      for (const outcome of lost) this.callbacks.outcome(outcome)
+       this.callbacks.welcome(welcome)
+       return
+     }
+@@ -894,8 +960,10 @@ export class SessionTransport {
+       // goes again as full state, under a new sequence (S-20). Only when it
+       // cannot does the rejection reach the app.
+       if (stale) {
++        const resent = this.restale(stale, safeNumber(outcome.seq))
++        if (!resent) return
+         try {
+-          this.send(stale, true)
++          this.send(resent, true)
+           return
+         } catch {
+           // reported below

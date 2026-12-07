@@ -1,0 +1,16 @@
+// Blitnoï's fields of Streamlit's `Button` (streamlit/proto/Button.proto), a
+// Tier 3 extension (docs/specs/extensions_policy.md, §5). build.rs adds them
+// to the generated `Button`, whose encoding then ends with them; the vendored
+// file stays as it is. Field numbers are recorded in FIELDS.md.
+
+syntax = "proto3";
+
+package blitnoi;
+
+message Button {
+  // On a form's submit button: whether a submission made with it skips the
+  // checks the browser runs before submitting, Streamlit's `required` among
+  // them, as the server skips the form's rules
+  // (docs/specs/speci_issue_7165.md, FR-4 and §11). Unset for other buttons.
+  optional bool blitnoi_skip_validation = 1012;
+}

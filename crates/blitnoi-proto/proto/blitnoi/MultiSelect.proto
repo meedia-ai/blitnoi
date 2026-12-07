@@ -1,0 +1,20 @@
+// Blitnoï's fields of Streamlit's `MultiSelect` (streamlit/proto/MultiSelect.proto), a
+// Tier 3 extension (docs/specs/extensions_policy.md, §5). build.rs adds them
+// to the generated `MultiSelect`, whose encoding then ends with them; the vendored
+// file stays as it is. Field numbers are recorded in FIELDS.md.
+
+syntax = "proto3";
+
+package blitnoi;
+
+message MultiSelect {
+  // The message the widget shows since its form's last submission, which
+  // the patched frontend marks it invalid for, pointing to the error alert
+  // after it (docs/specs/speci_issue_7165.md, option B). Unset when valid.
+  optional string blitnoi_validation_error = 1005;
+
+  // The message of Blitnoï's `required`, for a widget a form requires:
+  // the patched frontend marks it required, and names it by its label
+  // without the red asterisk shown. Unset for a widget that is not.
+  optional string blitnoi_required = 1006;
+}

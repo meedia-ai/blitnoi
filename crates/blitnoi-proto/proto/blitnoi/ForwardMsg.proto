@@ -1,0 +1,21 @@
+// Blitnoï's fields of Streamlit's `ForwardMsg` (streamlit/proto/ForwardMsg.proto), a
+// Tier 3 extension (docs/specs/extensions_policy.md, §5). build.rs adds them
+// to the generated `ForwardMsg`, whose encoding then ends with them; the vendored
+// file stays as it is. Field numbers are recorded in FIELDS.md.
+
+syntax = "proto3";
+
+package blitnoi;
+
+message ForwardMsg {
+  // Streamlit's built-in texts in the session's language, as a JSON object
+  // from each English text to its translation (docs/specs/speci_issue_1353.md,
+  // FR-21). The patched frontend shows them from the message that carries
+  // them on, and `{}` brings the English texts back. Unset, nothing changes.
+  optional string blitnoi_texts = 1002;
+
+  // The operations on browser storage that runs issued, as a JSON array of
+  // batches (docs/specs/speci_issue_5105.md, FR-5), which the patched
+  // frontend applies in order, and reports on. Unset, nothing changes.
+  optional string blitnoi_client_storage = 1003;
+}
