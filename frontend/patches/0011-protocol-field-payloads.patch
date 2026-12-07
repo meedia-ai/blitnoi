@@ -1,0 +1,226 @@
+--- a/frontend/connection/src/SessionPayloads.ts
++++ b/frontend/connection/src/SessionPayloads.ts
+@@ -66 +66,4 @@
+-      reference.fieldPath?.length ||
++      (reference.fieldPath?.length ?? 0) > 8 ||
++      (reference.fieldPath ?? []).some(
++        part => !Number.isInteger(part) || part < 0 || part > 536870911
++      ) ||
+--- a/frontend/connection/src/ConnectionManager.test.ts
++++ b/frontend/connection/src/ConnectionManager.test.ts
+@@ -447 +447,2 @@
+-      endpoints
++      endpoints,
++      undefined
+--- a/frontend/lib/src/render-tree/SessionRenderTree.ts
++++ b/frontend/lib/src/render-tree/SessionRenderTree.ts
+@@ -2 +2,11 @@
+-import { Block, Element, ForwardMsgMetadata, Transient, type Logo } from "@streamlit/protobuf"
++import {
++  ArrowData,
++  Block,
++  Dataframe,
++  Element,
++  ForwardMsgMetadata,
++  Table,
++  Transient,
++  VegaLiteChart,
++  type Logo,
++} from "@streamlit/protobuf"
+@@ -26,0 +37,38 @@
++  /** An inline element whose large fields are fetched apart (S-26): shown
++   * once every field in `pending` has arrived; the previous element, or a
++   * skeleton, shows meanwhile. */
++  base?: Element
++  pending?: Set<string>
++}
++
++/** Puts a field fetched apart back into its element, by the protobuf field
++ * numbers from the Element root; a repeated field is followed by its index.
++ * Only the Arrow buffers the server takes out are known here. */
++function setField(element: Element, path: number[], bytes: Uint8Array): boolean {
++  const key = path.join(".")
++  if (key === "40.1.1") {
++    element.dataframe ??= Dataframe.create()
++    element.dataframe.arrowData ??= ArrowData.create()
++    element.dataframe.arrowData.data = bytes
++    return true
++  }
++  if (key === "39.1.1") {
++    element.table ??= Table.create()
++    element.table.arrowData ??= ArrowData.create()
++    element.table.arrowData.data = bytes
++    return true
++  }
++  if (key === "41.2.1") {
++    element.vegaLiteChart ??= VegaLiteChart.create()
++    element.vegaLiteChart.data ??= ArrowData.create()
++    element.vegaLiteChart.data.data = bytes
++    return true
++  }
++  if (path.length === 5 && path[0] === 41 && path[1] === 4 && path[3] === 2 && path[4] === 1) {
++    const dataset = element.vegaLiteChart?.datasets?.[path[2]]
++    if (!dataset) return false
++    dataset.data ??= ArrowData.create()
++    dataset.data.data = bytes
++    return true
++  }
++  return false
+@@ -231 +279,2 @@
+-    bytes: Uint8Array
++    bytes: Uint8Array,
++    fieldPath: number[] = []
+@@ -240,0 +290,12 @@
++    if (fieldPath.length > 0) {
++      if (!decoded.base || !setField(decoded.base, fieldPath, bytes)) return undefined
++      decoded.pending?.delete(fieldPath.join("."))
++      if (decoded.pending?.size) return undefined
++      decoded.failed = false
++      decoded.element = decoded.base
++      return this.apply(model, {
++        changed: new Set([key]),
++        removed: new Set(),
++        operations: [],
++      })
++    }
+@@ -310,0 +372,5 @@
++      } else if (content?.payloads?.length && content.data?.length && content.kind !== 1) {
++        decoded.base = Element.decode(content.data)
++        decoded.pending = new Set(
++          content.payloads.map(reference => (reference.fieldPath ?? []).join("."))
++        )
+--- a/frontend/lib/src/render-tree/SessionRenderTree.test.ts
++++ b/frontend/lib/src/render-tree/SessionRenderTree.test.ts
+@@ -182,0 +183,50 @@
++
++it("hydrates an Arrow field fetched apart and keeps the previous element meanwhile", () => {
++  const state = new SessionState()
++  const first = {
++    ...node(1, [0, 0]),
++    content: {
++      kind: 0,
++      data: Element.encode({ markdown: { body: "before" } }).finish(),
++      hash: "before",
++    },
++  }
++  state.replaceSnapshot({ protocolVersion: 1, revision: revision(1), nodes: [first] })
++  const renderer = new SessionRenderTree()
++  renderer.setRun("main", "first")
++  renderer.snapshot(state)
++  // The stripped dataframe travels inline; its Arrow buffer is a field payload.
++  const stripped = Element.encode({
++    dataframe: { arrowData: {}, columns: "{\"x\":1}" },
++  }).finish()
++  const replaced = {
++    ...first,
++    generation: 2,
++    content: {
++      kind: 0,
++      data: stripped,
++      hash: "stripped",
++      payloads: [
++        {
++          fieldPath: [40, 1, 1],
++          hash: "a".repeat(64),
++          size: 5,
++          url: "_blitnoi/blob/epoch/" + "a".repeat(64),
++          contentType: "application/x-protobuf",
++        },
++      ],
++    },
++  }
++  const root = renderer.apply(
++    state,
++    state.apply({ baseVersion: 1, revision: revision(2), operations: [{ replace: replaced }] })
++  )
++  // Until the buffer arrives, the previous element keeps showing.
++  expect((root.main.children[0] as ElementNode).element.markdown?.body).toBe("before")
++  expect(renderer.hydrate(state, "1", "epoch", "2", new Uint8Array([1, 2, 3, 4, 5]), [9, 9])).toBeUndefined()
++  const hydrated = renderer.hydrate(state, "1", "epoch", "2", new Uint8Array([1, 2, 3, 4, 5]), [40, 1, 1])
++  expect(hydrated).toBeDefined()
++  const element = (hydrated!.main.children[0] as ElementNode).element
++  expect(element.dataframe?.columns).toBe("{\"x\":1}")
++  expect([...(element.dataframe?.arrowData?.data ?? [])]).toEqual([1, 2, 3, 4, 5])
++})
+--- a/frontend/app/src/SessionView.ts
++++ b/frontend/app/src/SessionView.ts
+@@ -137,8 +136,0 @@
+-      const pending = this.fetching.get(key)
+-      if (
+-        pending &&
+-        (!node || pending.generation !== integer(node.generation).toString())
+-      ) {
+-        pending.lease.release()
+-        this.fetching.delete(key)
+-      }
+@@ -146,4 +138,20 @@
+-      if (generation !== this.hydrated.get(key)) this.hydrated.delete(key)
+-      if (node?.content?.payloads?.length && !this.hydrated.has(key))
+-        this.waiting.add(key)
+-      else this.waiting.delete(key)
++      // One job per payload reference of the node: a whole element fetched
++      // apart, or each large field taken out of an inline element (S-26).
++      const references = node?.content?.payloads ?? []
++      for (const [job, pending] of [...this.fetching]) {
++        if (job.split("#")[0] !== key) continue
++        const index = Number(job.split("#")[1])
++        if (!node || pending.generation !== generation || index >= references.length) {
++          pending.lease.release()
++          this.fetching.delete(job)
++        }
++      }
++      for (const job of [...this.hydrated.keys()])
++        if (job.split("#")[0] === key && generation !== this.hydrated.get(job))
++          this.hydrated.delete(job)
++      for (const job of [...this.waiting])
++        if (job.split("#")[0] === key) this.waiting.delete(job)
++      references.forEach((_, index) => {
++        const job = `${key}#${index}`
++        if (!this.hydrated.has(job)) this.waiting.add(job)
++      })
+@@ -243 +251 @@
+-    for (const key of waiting) {
++    for (const job of waiting) {
+@@ -245,2 +253,2 @@
+-      if (this.fetching.has(key)) {
+-        this.waiting.delete(key)
++      if (this.fetching.has(job)) {
++        this.waiting.delete(job)
+@@ -248,0 +257 @@
++      const [key, indexText] = job.split("#")
+@@ -250 +259 @@
+-      const reference = node?.content?.payloads?.[0]
++      const reference = node?.content?.payloads?.[Number(indexText)]
+@@ -252 +261 @@
+-        this.waiting.delete(key)
++        this.waiting.delete(job)
+@@ -258 +267 @@
+-      this.waiting.delete(key)
++      this.waiting.delete(job)
+@@ -271,2 +280,3 @@
+-      const job = { generation, lease, size }
+-      this.fetching.set(key, job)
++      const pending = { generation, lease, size }
++      this.fetching.set(job, pending)
++      const fieldPath = [...(reference.fieldPath ?? [])]
+@@ -280 +290 @@
+-              this.fetching.get(key) === job &&
++              this.fetching.get(job) === pending &&
+@@ -285,0 +296 @@
++              this.hydrated.set(job, generation)
+@@ -291 +302,2 @@
+-                bytes
++                bytes,
++                fieldPath
+@@ -293,4 +305 @@
+-              if (root) {
+-                this.hydrated.set(key, generation)
+-                await this.callbacks.commit(root)
+-              }
++              if (root) await this.callbacks.commit(root)
+@@ -301 +310 @@
+-          if (!this.closed && this.fetching.get(key) === job)
++          if (!this.closed && this.fetching.get(job) === pending)
+@@ -306 +315 @@
+-          if (this.fetching.get(key) === job) this.fetching.delete(key)
++          if (this.fetching.get(job) === pending) this.fetching.delete(job)

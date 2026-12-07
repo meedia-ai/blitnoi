@@ -1,0 +1,508 @@
+--- /dev/null
++++ b/frontend/app/src/SessionView.test.ts
+@@ -0,0 +1,97 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++import { SessionState } from "@streamlit/connection"
++import { type blitnoi, Element } from "@streamlit/protobuf"
++
++import { SessionView } from "./SessionView"
++
++const revision = (
++  version: number
++): blitnoi.session.v1.Revision.$Properties => ({ epoch: "epoch", version })
++/** A node whose element is fetched apart, at generation `generation`. */
++const external = (
++  key: number,
++  generation = 1
++): blitnoi.session.v1.Node.$Properties => ({
++  key,
++  path: [0, key],
++  generation,
++  runId: "run",
++  activeScriptHash: "main",
++  content: {
++    kind: 0,
++    hash: `${key}-${generation}`,
++    payloads: [
++      {
++        hash: "a".repeat(64),
++        size: 5,
++        url: `_blitnoi/blob/epoch/${"a".repeat(64)}`,
++        contentType: "application/x-protobuf",
++      },
++    ],
++  },
++})
++
++function view(): SessionView {
++  return new SessionView({
++    commit: (_root, before, after) => {
++      before?.()
++      after?.()
++      return Promise.resolve()
++    },
++    newSession: vi.fn(),
++    metadata: vi.fn(),
++    finished: vi.fn(),
++    settled: vi.fn(),
++    failed: vi.fn(),
++    // No scope: payloads wait, none is fetched.
++    scope: () => undefined,
++    clearForm: vi.fn(),
++  })
++}
++
++const pending = (): string | undefined =>
++  document.documentElement.dataset.blitnoiPending
++
++it("tracks the payloads of the nodes an update changes or removes", async () => {
++  const state = new SessionState()
++  const snapshot = {
++    protocolVersion: 1,
++    revision: revision(1),
++    nodes: [1, 2, 3].map(key => external(key)),
++    metadata: [],
++  }
++  state.replaceSnapshot(snapshot)
++  const session = view()
++  await session.update(
++    state,
++    snapshot as unknown as blitnoi.session.v1.Snapshot
++  )
++  expect(pending()).toBe("3")
++  const inline = {
++    ...external(2, 2),
++    content: {
++      kind: 0,
++      data: Element.encode({ markdown: { body: "inline" } }).finish(),
++      hash: "inline",
++    },
++  }
++  await session.update(
++    state,
++    state.apply({
++      baseVersion: 1,
++      revision: revision(2),
++      operations: [{ remove: { keys: [1] } }, { replace: inline }],
++    })
++  )
++  expect(pending()).toBe("1")
++  await session.update(
++    state,
++    state.apply({
++      baseVersion: 2,
++      revision: revision(3),
++      operations: [{ replace: external(2, 3) }],
++    })
++  )
++  expect(pending()).toBe("2")
++  session.close()
++})
+--- a/frontend/app/src/SessionView.ts
++++ b/frontend/app/src/SessionView.ts
+@@ -78,6 +78,10 @@
+   private hasher?: SessionHashWorker
+   private payloads?: SessionPayloads
+   private readonly hydrated = new Map<string, string>()
++  /** How many payload jobs each node has had, `${key}#0` up to the count:
++   * a changed node looks its jobs up, rather than scanning every job of the
++   * page, which made a large update quadratic. */
++  private readonly jobCounts = new Map<string, number>()
+   private readonly waiting = new Set<string>()
+   private readonly fetching = new Map<
+     string,
+@@ -215,30 +219,29 @@
+       // One job per payload reference of the node: a whole element fetched
+       // apart, or each large field taken out of an inline element (S-26).
+       const references = node?.content?.payloads ?? []
+-      for (const [job, pending] of Array.from(this.fetching)) {
+-        if (jobKey(job) !== key) continue
+-        const index = Number(job.split("#")[1])
++      const count = Math.max(this.jobCounts.get(key) ?? 0, references.length)
++      for (let index = 0; index < count; index++) {
++        const job = `${key}#${index}`
++        const pending = this.fetching.get(job)
+         if (
+-          !node ||
+-          pending.generation !== generation ||
+-          index >= references.length
++          pending &&
++          (!node ||
++            pending.generation !== generation ||
++            index >= references.length)
+         ) {
+           pending.lease.release()
+           this.fetching.delete(job)
+         }
+-      }
+-      for (const job of Array.from(this.hydrated.keys()))
+-        if (jobKey(job) === key && generation !== this.hydrated.get(job))
++        const hydrated = this.hydrated.get(job)
++        if (hydrated !== undefined && hydrated !== generation)
+           this.hydrated.delete(job)
+-      for (const job of Array.from(this.waiting))
+-        if (jobKey(job) === key) this.waiting.delete(job)
+-      references.forEach((_, index) => {
+-        const job = `${key}#${index}`
+-        if (!this.hydrated.has(job)) this.waiting.add(job)
+-      })
+-      if (!node)
+-        for (const job of Array.from(this.failed.keys()))
+-          if (jobKey(job) === key) this.failed.delete(job)
++        this.waiting.delete(job)
++        if (!node) this.failed.delete(job)
++        else if (index < references.length && !this.hydrated.has(job))
++          this.waiting.add(job)
++      }
++      if (node && count) this.jobCounts.set(key, count)
++      else this.jobCounts.delete(key)
+     }
+     this.presentation.discardObsolete()
+     this.pump()
+@@ -554,6 +557,7 @@
+     this.dataframes.cancelAll()
+     for (const pending of this.fetching.values()) pending.lease.release()
+     this.hydrated.clear()
++    this.jobCounts.clear()
+     this.fetching.clear()
+     this.waiting.clear()
+     this.failed.clear()
+--- a/frontend/connection/src/SessionState.ts
++++ b/frontend/connection/src/SessionState.ts
+@@ -58,10 +58,17 @@
+   widgets: WidgetStates.$Properties | undefined
+ 
+   constructor(
+-    readonly maxNodes = 20_000,
+-    readonly maxDepth = 64
++    public maxNodes = 20_000,
++    public maxDepth = 64
+   ) {}
+ 
++  /** The bounds the server announced in Welcome: a page it admits is not
++   * refused here. */
++  bound(maxNodes: number, maxDepth: number): void {
++    this.maxNodes = maxNodes
++    this.maxDepth = maxDepth
++  }
++
+   apply(update: blitnoi.session.v1.Update.$Properties): AppliedSessionUpdate {
+     const revision = update.revision
+     if (!revision || revision.epoch !== this.revision.epoch) {
+--- a/frontend/connection/src/SessionTransport.test.ts
++++ b/frontend/connection/src/SessionTransport.test.ts
+@@ -348,6 +348,40 @@
+   document.head.innerHTML = ""
+ })
+ 
++it("sends a pending acknowledgement before asking to resynchronize", async () => {
++  // Sent after, its revision would belong to the baseline the request
++  // resets on the server.
++  const { client, sent } = setup()
++  await client.receive(welcome())
++  await client.receive(frame(update(0, 1)))
++  await client.receive(frame(update(5, 6)))
++  const last = sent.slice(-2)
++  expect(Number(last[0]?.ack?.applied?.version)).toBe(1)
++  expect(last[1]?.resynchronize).toBeTruthy()
++  vi.runAllTimers()
++  expect(sent.at(-1)?.resynchronize).toBeTruthy()
++})
++
++it("takes the tree bounds the server announces", async () => {
++  const { client } = setup()
++  await client.receive(
++    frame({
++      connectionGeneration: 1,
++      welcome: {
++        protocolVersion: 1,
++        sessionId: "session",
++        ticket: "ticket",
++        clientInstanceId: "client",
++        connectionGeneration: 1,
++        current: { epoch: "epoch", version: 0 },
++        limits: { ...limits, maxNodes: 30_000, maxPathDepth: 80 },
++      },
++    })
++  )
++  expect(client.state.maxNodes).toBe(30_000)
++  expect(client.state.maxDepth).toBe(80)
++})
++
+ it("resynchronizes on a base mismatch a bounded number of times", async () => {
+   const { client, callbacks, sent } = setup()
+   await client.receive(welcome())
+@@ -663,30 +697,31 @@
+     client.close()
+   })
+ 
+-  it("does not resend a stale patch behind a later rerun", async () => {
+-    // 32 went as full state behind the patch of 31: resending 31 after it
+-    // would leave the server on the older value.
++  it("resends a stale patch and the reruns behind it with their own values, in order", async () => {
++    // Submit Alice as a patch the server finds stale, then Bob: the server
++    // rejects Bob behind it, and each goes again with the values it was
++    // sent with, Alice first, once the server knows the rejection handled.
+     const { client, sent, callbacks } = await replicated(["widget_patch"])
+-    const age = (
+-      value: number,
+-      extra: WidgetState.$Properties[] = []
+-    ): void => {
++    const submit = (name: string): void => {
+       client.send({
+         rerunScript: {
+           widgetStates: {
+             widgets: [
+-              ...widgets.map((widget, index) =>
+-                index === 1 ? { id: "age", intValue: value } : widget
+-              ),
+-              ...extra,
++              ...widgets.slice(1),
++              { id: "name", stringValue: name },
++              { id: "submit", triggerValue: true },
+             ],
+           },
+         },
+       })
+     }
+-    age(31)
+-    age(32)
+-    const stale = async (seq: number, delivery: number): Promise<void> => {
++    submit("Alice")
++    submit("Bob")
++    const rejected = async (
++      seq: number,
++      delivery: number,
++      code: string
++    ): Promise<void> => {
+       await client.receive(
+         frame({
+           connectionGeneration: 1,
+@@ -695,46 +730,29 @@
+             seq,
+             deliverySeq: delivery,
+             status: protocol.CommandOutcome.Status.REJECTED,
+-            code: "widget_base_stale",
++            code,
+           },
+         })
+       )
+     }
+-    await stale(1, 1)
+-    expect(sent.filter(value => value.command)).toHaveLength(2)
++    await rejected(1, 1, "widget_base_stale")
++    await rejected(2, 2, "behind_stale")
++    const frames = sent.slice(-4)
++    expect(Number(frames[0]?.ack?.handledOutcome)).toBe(1)
++    expect(Number(frames[2]?.ack?.handledOutcome)).toBe(2)
++    const resent = [frames[1]?.command, frames[3]?.command]
++    expect(resent.map(command => Number(command?.seq))).toEqual([3, 4])
++    for (const [index, name] of ["Alice", "Bob"].entries()) {
++      const values = new Map(
++        resent[index]?.rerun?.widgetStates?.widgets?.map(widget => [
++          widget.id,
++          WidgetState.create(widget),
++        ])
++      )
++      expect(values.get("name")?.stringValue).toBe(name)
++      expect(values.get("submit")?.triggerValue).toBe(true)
++    }
+     expect(callbacks.outcome).not.toHaveBeenCalled()
+-    // A click in the stale patch is not lost: it goes again with the newer
+-    // values, and without the later rerun's own events.
+-    await client.receive(
+-      frame({
+-        connectionGeneration: 1,
+-        outcome: {
+-          clientInstanceId: "client",
+-          seq: 2,
+-          deliverySeq: 2,
+-          status: protocol.CommandOutcome.Status.COMPLETED,
+-        },
+-      })
+-    )
+-    age(33, [{ id: "save", triggerValue: true }])
+-    age(34, [{ id: "other", triggerValue: true }])
+-    await stale(3, 3)
+-    const commands = sent.flatMap(value => value.command ?? [])
+-    expect(commands).toHaveLength(5)
+-    expect(commands[2]?.widgetPatch).toBeTruthy()
+-    const resent = commands[4]
+-    expect(Number(resent?.seq)).toBe(5)
+-    const values = new Map(
+-      resent?.rerun?.widgetStates?.widgets?.map(widget => [
+-        widget.id,
+-        WidgetState.create(widget),
+-      ])
+-    )
+-    expect(Number(values.get("age")?.intValue)).toBe(34)
+-    expect(values.get("save")?.triggerValue).toBe(true)
+-    expect(values.has("other")).toBe(false)
+-    // Neither rejection reached the app; only the completion did.
+-    expect(callbacks.outcome).toHaveBeenCalledOnce()
+     client.close()
+   })
+ 
+--- a/frontend/connection/src/SessionTransport.ts
++++ b/frontend/connection/src/SessionTransport.ts
+@@ -101,6 +101,9 @@
+ ])
+ const RESYNCHRONIZATIONS = 3
+ const DEFAULT_OUTCOME_AGE_MS = 120_000
++// The tree bounds of a Welcome that names none (the crate's defaults).
++const DEFAULT_MAX_NODES = 20_000
++const DEFAULT_MAX_PATH_DEPTH = 64
+ 
+ function safeNumber(
+   value: number | { toString(): string } | null | undefined
+@@ -436,6 +439,9 @@
+           this.resynchronizations += 1
+           this.resynchronizing = true
+           this.staging = undefined
++          // A pending acknowledgement goes first: sent after, it would name
++          // a revision of the baseline the resynchronization resets.
++          if (this.ackTimer) this.acknowledgeNow()
+           this.sendFrame({ resynchronize: { ...this.state.revision } })
+           return
+         }
+@@ -586,51 +592,6 @@
+     return patched < whole ? patch : undefined
+   }
+ 
+-  /** What goes again for a patch rejected as stale. A rerun sent after it
+-   * carries the whole state of its time, newer than the patch's values:
+-   * resent after it, they would undo it. Then only the patch's events go
+-   * again, with that newer state; without events nothing does, the patch
+-   * being superseded (`undefined`). With no later rerun, the patch itself. */
+-  private restale(
+-    stale: BackMsg.$Properties,
+-    seq: number
+-  ): BackMsg.$Properties | undefined {
+-    let latest: ClientState.$Properties | undefined
+-    for (const [later, entry] of this.commands)
+-      if (later > seq && entry.rerun)
+-        latest =
+-          entry.full?.rerunScript ??
+-          protocol.Command.decode(entry.bytes).rerun ??
+-          undefined
+-    if (!latest) return stale
+-    const event = (widget: WidgetState.$Properties): boolean =>
+-      [
+-        "triggerValue",
+-        "stringTriggerValue",
+-        "chatInputValue",
+-        "jsonTriggerValue",
+-      ].includes(WidgetState.create(widget).value ?? "")
+-    const events = (stale.rerunScript?.widgetStates?.widgets ?? []).filter(
+-      event
+-    )
+-    if (events.length === 0) return undefined
+-    const ids = new Set(events.map(widget => widget.id))
+-    return {
+-      ...stale,
+-      rerunScript: {
+-        ...stale.rerunScript,
+-        widgetStates: {
+-          widgets: [
+-            ...(latest.widgetStates?.widgets ?? []).filter(
+-              widget => !event(widget) && !ids.has(widget.id)
+-            ),
+-            ...events,
+-          ],
+-        },
+-      },
+-    }
+-  }
+-
+   send(message: BackMsg.$Properties, fullState = false): void {
+     if (message.appHeartbeat) {
+       this.sendFrame({ heartbeat: true })
+@@ -705,20 +666,25 @@
+     if (this.ackTimer || !this.connected) return
+     // eslint-disable-next-line no-restricted-globals -- Acknowledgement deadline, outside React.
+     this.ackTimer = setTimeout(
+-      () => {
+-        this.ackTimer = undefined
+-        this.sendFrame({
+-          ack: {
+-            applied: this.applied ?? null,
+-            handledEffect: this.effectHandled,
+-            handledOutcome: this.outcomeHandled,
+-          },
+-        })
+-      },
++      () => this.acknowledgeNow(),
+       Math.min(this.limits.ackDelayMs, 8)
+     )
+   }
+ 
++  /** The acknowledgement without waiting for its deadline. */
++  private acknowledgeNow(): void {
++    if (this.ackTimer) clearTimeout(this.ackTimer)
++    this.ackTimer = undefined
++    if (!this.connected) return
++    this.sendFrame({
++      ack: {
++        applied: this.applied ?? null,
++        handledEffect: this.effectHandled,
++        handledOutcome: this.outcomeHandled,
++      },
++    })
++  }
++
+   private persistIdentity(): void {
+     if (this.left) return
+     try {
+@@ -801,6 +767,10 @@
+       if (changedEpoch) this.effectHandled = 0
+       this.generation = generation
+       this.limits = protocol.Limits.create(limits)
++      this.state.bound(
++        this.limits.maxNodes || DEFAULT_MAX_NODES,
++        this.limits.maxPathDepth || DEFAULT_MAX_PATH_DEPTH
++      )
+       this.client = welcome.clientInstanceId
+       this.identity = {
+         session: welcome.sessionId,
+@@ -949,26 +919,31 @@
+         this.commandBytes -= entry?.bytes.length ?? 0
+         this.commands.delete(key)
+         if (
++          entry &&
+           outcome.status === protocol.CommandOutcome.Status.REJECTED &&
+-          outcome.code === "widget_base_stale"
+-        )
+-          stale = entry?.full
++          (outcome.code === "widget_base_stale" ||
++            outcome.code === "behind_stale")
++        ) {
++          const rerun = protocol.Command.decode(entry.bytes).rerun
++          stale = entry.full ?? (rerun ? { rerunScript: rerun } : undefined)
++        }
+       }
+       this.outcomeHandled = delivery
+-      this.acknowledge()
+       // The server's widgets changed after the patch's base: the same input
+-      // goes again as full state, under a new sequence (S-20). Only when it
+-      // cannot does the rejection reach the app.
++      // goes again as full state, under a new sequence (S-20), and so do the
++      // reruns the server rejected behind it, each with its own values, in
++      // their order. The server takes them once it knows this rejection
++      // handled: the acknowledgement goes first. Only when a command cannot
++      // go again does the rejection reach the app.
+       if (stale) {
+-        const resent = this.restale(stale, safeNumber(outcome.seq))
+-        if (!resent) return
++        this.acknowledgeNow()
+         try {
+-          this.send(resent, true)
++          this.send(stale, true)
+           return
+         } catch {
+           // reported below
+         }
+-      }
++      } else this.acknowledge()
+       this.callbacks.outcome(outcome)
+     } else if (frame.effect) {
+       const effect = protocol.Effect.create(frame.effect)

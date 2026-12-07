@@ -1,0 +1,66 @@
+<!doctype html>
+<!--
+  The built viewer on a static page, with no Blitnoï server: it loads the
+  OCV1 meshes that ?mesh= names, comma separated, one per shape, and logs
+  what is selected. tests/test_occ_viewer_browser.py drives it.
+
+  To try it by hand, write a mesh beside this file and serve the folder
+  above it, since ES modules do not load from file://:
+
+    python -c "from OCC.Core.BRepPrimAPI import BRepPrimAPI_MakeBox; \
+      from blitnoi.ext._occ_viewer.mesh import mesh_shape; \
+      open('src/box.ocv', 'wb').write(mesh_shape(BRepPrimAPI_MakeBox(10, 20, 30).Shape()).to_bytes())"
+    python -m http.server
+    # then open http://localhost:8000/src/test.html?mesh=box.ocv
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OCC viewer test page</title>
+    <style>
+      body {
+        margin: 16px;
+        font-family: sans-serif;
+        background: #fff;
+        color: #31333f;
+      }
+      #viewer {
+        max-width: 800px;
+      }
+      #log {
+        font-size: 12px;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="viewer"></div>
+    <pre id="log" aria-label="Selection"></pre>
+    <script type="module">
+      import {Viewer} from "../viewer.js";
+
+      const log = document.querySelector("#log");
+      window.events = [];
+      const viewer = new Viewer(document.querySelector("#viewer"), {
+        onChange(items, event) {
+          window.events.push(event);
+          log.textContent = JSON.stringify({items, event}, null, 1);
+        },
+      });
+      window.viewer = viewer;
+      const parameters = new URLSearchParams(location.search);
+      const urls = (parameters.get("mesh") ?? "").split(",").filter(Boolean);
+      const meshes = await Promise.all(
+        urls.map(async (url) => {
+          const response = await fetch(url);
+          if (!response.ok) throw new Error(`${url}: ${response.status}`);
+          return response.arrayBuffer();
+        }),
+      );
+      viewer.setModel(meshes.map((mesh, index) => ({mesh, name: urls[index]})));
+      // The test waits for this before it clicks.
+      window.ready = true;
+    </script>
+  </body>
+</html>

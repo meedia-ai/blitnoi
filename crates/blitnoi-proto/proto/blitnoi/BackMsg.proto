@@ -1,0 +1,16 @@
+// Blitnoï's fields of Streamlit's `BackMsg` (streamlit/proto/BackMsg.proto), a
+// Tier 3 extension (docs/specs/extensions_policy.md, §5). build.rs adds them
+// to the generated `BackMsg`; the vendored file stays as it is. Field numbers
+// are recorded in FIELDS.md.
+
+syntax = "proto3";
+
+package blitnoi;
+
+message BackMsg {
+  // What the patched frontend reports of browser storage, as a JSON object
+  // (docs/specs/speci_issue_5105.md, FR-4, FR-8): its snapshot of the app's
+  // keys, the operations it could not apply, and whether it asks for a
+  // rerun. It rides on any message, or alone on a message without a type.
+  optional string blitnoi_client_storage = 1003;
+}

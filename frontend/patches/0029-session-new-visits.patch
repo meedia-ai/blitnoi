@@ -1,0 +1,288 @@
+--- a/frontend/app/src/App.tsx
++++ b/frontend/app/src/App.tsx
+@@ -69,6 +69,7 @@ import {
+   type LibConfig,
+   parseUriIntoBaseParts,
+   type ReceivedMessageSize,
++  servedBuild,
+   type SessionCallbacks,
+   setBuiltinTexts,
+   type StreamlitEndpoints,
+@@ -333,6 +334,10 @@ export class App extends PureComponent<Props, State> {
+   private blitnoiVersion = ""
+   private sessionProtocolEnabled = false
+   private sessionRuntimeReady = false
++  /** The host restarted the connection: under the session protocol, whose
++   * reconnections otherwise resume without a run, the next connection runs
++   * the script as Streamlit's does. */
++  private rerunOnSessionConnect = false
+   private sessionView?: SessionView
+   private readonly endpoints: StreamlitEndpoints
+ 
+@@ -604,6 +609,7 @@ export class App extends PureComponent<Props, State> {
+           // Performing an intentional restart - we want the script to rerun on load
+           // so setting RERUN_REQUESTED so handleConnectionStateChanged triggers it
+           this.setState({ scriptRunState: ScriptRunState.RERUN_REQUESTED })
++          this.rerunOnSessionConnect = true
+           this.initializeConnectionManager()
+         }
+       },
+@@ -753,6 +759,15 @@ export class App extends PureComponent<Props, State> {
+ 
+     this.applyInitialHostConfig()
+ 
++    // In bypass mode the connection opens before host-config answers: the
++    // protocol is the one the served page announces (its build identity is
++    // written only by a server with the session protocol on). Host-config
++    // still confirms it, as on the default path.
++    if (isHostConfigBypassEnabled() && servedBuild() !== "")
++      this.sessionProtocolEnabled =
++        new URLSearchParams(window.location.search).get("blitnoi_protocol") !==
++        "legacy"
++
+     let sessionCallbacks: SessionCallbacks | undefined
+     {
+       const view = new SessionView({
+@@ -1180,9 +1195,11 @@ export class App extends PureComponent<Props, State> {
+       const wasRerunRequested =
+         this.state.scriptRunState === ScriptRunState.RERUN_REQUESTED
+ 
++      const rerunOnSessionConnect = this.rerunOnSessionConnect
++      this.rerunOnSessionConnect = false
+       if (
+         this.sessionProtocolEnabled
+-          ? !this.sessionRuntimeReady
++          ? !this.sessionRuntimeReady || rerunOnSessionConnect
+           : !this.sessionInfo.last ||
+             lastRunWasInterrupted ||
+             wasRerunRequested ||
+@@ -1402,6 +1419,7 @@ export class App extends PureComponent<Props, State> {
+         break
+       case 24: {
+         const redirect = SessionProto.AuthRedirect.decode(bytes)
++        this.connectionManager?.session?.leave()
+         if (isInChildFrame())
+           this.hostCommunicationMgr.sendMessageToSameOriginHost({
+             type: "REDIRECT_TO_URL",
+--- a/frontend/connection/src/ConnectionManager.ts
++++ b/frontend/connection/src/ConnectionManager.ts
+@@ -20,7 +20,11 @@ import type { BackMsg } from "@streamlit/protobuf"
+ 
+ import { ConnectionState } from "./ConnectionState"
+ import { MAX_RETRIES_BEFORE_CLIENT_ERROR } from "./constants"
+-import type { SessionCallbacks, SessionTransport } from "./SessionTransport"
++import {
++  servedBuild,
++  type SessionCallbacks,
++  type SessionTransport,
++} from "./SessionTransport"
+ import { establishStaticConnection } from "./StaticConnection"
+ import type {
+   ErrorDetails,
+@@ -332,8 +336,11 @@ export class ConnectionManager {
+ 
+   private connectToRunningServer(): WebsocketConnection {
+     const baseUriPartsList = getPossibleBaseUris()
++    // The session frontend chooses its protocol from host-config, unless
++    // the served page announces it: then bypass mode connects at once.
+     const enableBypass =
+-      isHostConfigBypassEnabled() && !this.props.sessionCallbacks
++      isHostConfigBypassEnabled() &&
++      (!this.props.sessionCallbacks || servedBuild() !== "")
+     return new WebsocketConnection({
+       sessionCallbacks: this.props.sessionCallbacks,
+       sessionEnabled: this.props.sessionEnabled,
+--- a/frontend/connection/src/SessionTransport.test.ts
++++ b/frontend/connection/src/SessionTransport.test.ts
+@@ -60,6 +60,51 @@ function setup(batchDelayMs: number | null = 0): {
+ beforeEach(() => vi.useFakeTimers())
+ afterEach(() => vi.useRealTimers())
+ 
++describe("the stored identity", () => {
++  const key = "blitnoi:session:v1:/"
++  const reopen = (): SessionTransport =>
++    new SessionTransport("https://app.example/", {
++      welcome: vi.fn(),
++      state: vi.fn(() => Promise.resolve()),
++      effect: vi.fn(() => Promise.resolve()),
++      outcome: vi.fn(),
++      heartbeat: vi.fn(),
++      failed: vi.fn(),
++    })
++  const start = `${location.pathname}${location.search}`
++  afterEach(() => window.history.replaceState(null, "", start))
++
++  it("is resumed by a reload of its page, not by another page or query", async () => {
++    const { client } = setup()
++    await client.receive(welcome())
++    const reload = reopen()
++    expect(reload.credentials.slice(0, 2)).toEqual(["session", "ticket"])
++    window.history.replaceState(null, "", "/other?x=1")
++    const other = reopen()
++    expect(other.credentials).toEqual([])
++    // The app moved to that page in place: leaving it records it.
++    window.dispatchEvent(new Event("pagehide"))
++    expect(JSON.parse(sessionStorage.getItem(key) ?? "{}").url).toBe(
++      "/other?x=1"
++    )
++    const back = reopen()
++    expect(back.credentials.slice(0, 2)).toEqual(["session", "ticket"])
++    for (const transport of [client, reload, other, back]) transport.destroy()
++  })
++
++  it("is not stored once the page leaves for a sign-in or a sign-out", async () => {
++    const { client } = setup()
++    await client.receive(welcome())
++    expect(sessionStorage.getItem(key)).not.toBeNull()
++    client.leave()
++    expect(sessionStorage.getItem(key)).toBeNull()
++    window.dispatchEvent(new Event("pagehide"))
++    expect(sessionStorage.getItem(key)).toBeNull()
++    expect(reopen().credentials).toEqual([])
++    client.destroy()
++  })
++})
++
+ it("acknowledges a tree revision only after its render commit", async () => {
+   const { client, callbacks, sent } = setup()
+   await client.receive(welcome())
+--- a/frontend/connection/src/SessionTransport.ts
++++ b/frontend/connection/src/SessionTransport.ts
+@@ -58,6 +58,14 @@ interface StoredIdentity {
+   ticket?: unknown
+   tab?: unknown
+   effects?: unknown
++  url?: unknown
++}
++
++/** The document's page and query: a document of this tab loaded at another
++ * one asked for that page, not for the page its session last showed. */
++function documentPage(): string {
++  if (typeof location === "undefined") return ""
++  return `${location.pathname}${location.search}`
+ }
+ 
+ function isStoredText(value: unknown): value is string {
+@@ -113,6 +121,9 @@ export class SessionTransport {
+   private client = ""
+   /** The identity was given up: the next welcome starts another session. */
+   private forgotten = false
++  /** The page leaves for a sign-in or sign-out: no later document of this
++   * tab resumes its session. */
++  private left = false
+   private nextSequence = 1
+   private generation = 0
+   private effectHandled = 0
+@@ -166,7 +177,10 @@ export class SessionTransport {
+         if (
+           isStoredText(value.session) &&
+           isStoredText(value.ticket) &&
+-          isStoredText(value.tab)
++          isStoredText(value.tab) &&
++          // A reload resumes; a load of another page or query string is a
++          // new visit, as in a new tab: it starts its own session.
++          (typeof value.url !== "string" || value.url === documentPage())
+         ) {
+           this.identity = {
+             session: value.session,
+@@ -191,6 +205,14 @@ export class SessionTransport {
+     } catch {
+       /* Storage may be disabled; a new session still works. */
+     }
++    // The page and query a reload must find: the app changes them in place
++    // (page links, query parameters) after the identity was stored.
++    if (typeof window !== "undefined")
++      window.addEventListener("pagehide", this.rememberPage)
++  }
++
++  private readonly rememberPage = (): void => {
++    if (this.identity.session) this.persistIdentity()
+   }
+ 
+   /** sessionStorage is copied by duplicated tabs. Only the document holding
+@@ -237,6 +259,8 @@ export class SessionTransport {
+   }
+ 
+   destroy(): void {
++    if (typeof window !== "undefined")
++      window.removeEventListener("pagehide", this.rememberPage)
+     this.close()
+     this.releaseTab?.()
+     this.releaseTab = undefined
+@@ -273,6 +297,24 @@ export class SessionTransport {
+     }
+   }
+ 
++  /** Whether the server welcomed this transport on its current socket. */
++  get welcomed(): boolean {
++    return this.connected
++  }
++
++  /** The page leaves for a sign-in or a sign-out (an auth redirect): the
++   * page the browser comes back to is a new visit, by a viewer who may have
++   * changed, and starts its own session as in Streamlit. The session goes
++   * on until then: the identity is only no longer stored. */
++  leave(): void {
++    this.left = true
++    try {
++      sessionStorage.removeItem(this.storageKey)
++    } catch {
++      /* Storage disabled. */
++    }
++  }
++
+   get credentials(): readonly string[] {
+     return this.identity.session
+       ? [this.identity.session, this.identity.ticket, this.identity.tab]
+@@ -613,11 +655,13 @@ export class SessionTransport {
+   }
+ 
+   private persistIdentity(): void {
++    if (this.left) return
+     try {
+       sessionStorage.setItem(
+         this.storageKey,
+         JSON.stringify({
+           ...this.identity,
++          url: documentPage(),
+           effects: [...this.seenEffects].map(([epoch, seq]) => [
+             epoch,
+             seq.toString(),
+--- a/frontend/connection/src/WebsocketConnection.tsx
++++ b/frontend/connection/src/WebsocketConnection.tsx
+@@ -728,6 +728,24 @@ export class WebsocketConnection {
+           this.stepFsm("CONNECTION_SUCCEEDED")
+         },
+         failed: code => {
++          const transport = this.sessionTransport
++          // Hello named a session the server does not hold for this browser
++          // (a sign-in or sign-out changed whose session it is): as with a
++          // refused upgrade, the stored identity is forgotten and the page
++          // starts a new session instead of failing for good.
++          if (
++            code === "unknown_client" &&
++            transport &&
++            !transport.welcomed &&
++            transport.credentials.length > 0
++          ) {
++            LOG.warn("Session identity refused: starting a new session")
++            transport.forgetSession()
++            this.closeConnection()
++            // The server answered: no backoff before the new session.
++            this.setFsmState(ConnectionState.PINGING_SERVER)
++            return
++          }
+           callbacks.failed(code)
+           this.stepFsm("FATAL_ERROR", `Session protocol: ${code}`)
+         },
+--- a/frontend/connection/src/index.ts
++++ b/frontend/connection/src/index.ts
+@@ -39,7 +39,7 @@ export type {
+ export { SessionPayloads, SessionHashWorker } from "./SessionPayloads"
+ export type { PayloadScope, PayloadLease } from "./SessionPayloads"
+ 
+-export { SessionTransport } from "./SessionTransport"
++export { SessionTransport, servedBuild } from "./SessionTransport"
+ export type { SessionCallbacks } from "./SessionTransport"
+ 
+ export { browserStorage } from "./BrowserStorage"

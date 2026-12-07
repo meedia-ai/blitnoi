@@ -1,0 +1,22 @@
+--- a/frontend/app/src/App.tsx
++++ b/frontend/app/src/App.tsx
+@@ -3088,7 +3088,7 @@ export class App extends PureComponent<Props, State> {
+     const { startRecording } = this.props.screenCast
+     const date = getScreencastTimestamp()
+ 
+-    startRecording(`streamlit-${scriptName}-${date}`)
++    startRecording(`blitnoi-${scriptName}-${date}`)
+   }
+ 
+   handleFullScreen = (isFullScreen: boolean): void => {
+--- a/frontend/app/src/hocs/withScreencast/withScreencast.tsx
++++ b/frontend/app/src/hocs/withScreencast/withScreencast.tsx
+@@ -68,7 +68,7 @@ function withScreencast<P extends InjectedProps>(
+     // Recorder ref to persist instance between renders
+     const recorderRef = useRef<ScreenCastRecorder | null>(null)
+ 
+-    const [fileName, setFileName] = useState("streamlit-screencast")
++    const [fileName, setFileName] = useState("blitnoi-screencast")
+     const [recordAudio, setRecordAudio] = useState(false)
+     const [outputBlob, setOutputBlob] = useState<Blob | undefined>(undefined)
+     const [currentState, setCurrentState] = useState<Steps>(

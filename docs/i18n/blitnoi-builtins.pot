@@ -1,0 +1,724 @@
+# Streamlit's built-in texts, as Blitnoï names them (docs/specs/speci_issue_1353.md,
+# FR-20, FR-21 and section 7.1): each is its exact English text in Streamlit
+# 1.63, but with Blitnoï where Streamlit names itself, as the page shows it
+# (docs/specs/extensions_policy.md, P-4), in the context "blitnoi", a value
+# written as a named placeholder. Copy
+# this template into an app's catalog, locales/<locale>/LC_MESSAGES/messages.po,
+# and translate the entries. With blitnoi.i18n.translateBuiltins, they follow
+# the session's locale: those marked "sent by Blitnoï" in the messages Blitnoï
+# sends, the others in the frontend Blitnoï patches (frontend/patches/1353-*),
+# from the first message of each run on. The one marked "not translated"
+# stays in English.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+
+#. st.selectbox and st.multiselect placeholders (sent by Blitnoï)
+msgctxt "blitnoi"
+msgid "Choose an option"
+msgstr ""
+
+#. st.selectbox and st.multiselect placeholders (sent by Blitnoï)
+msgctxt "blitnoi"
+msgid "Choose options"
+msgstr ""
+
+#. st.selectbox and st.multiselect placeholders (sent by Blitnoï)
+msgctxt "blitnoi"
+msgid "Choose or add an option"
+msgstr ""
+
+#. st.selectbox and st.multiselect placeholders (sent by Blitnoï)
+msgctxt "blitnoi"
+msgid "Choose or add options"
+msgstr ""
+
+#. st.selectbox and st.multiselect placeholders (sent by Blitnoï)
+msgctxt "blitnoi"
+msgid "Add an option"
+msgstr ""
+
+#. st.selectbox and st.multiselect placeholders (sent by Blitnoï)
+msgctxt "blitnoi"
+msgid "Add options"
+msgstr ""
+
+#. st.selectbox and st.multiselect placeholders (sent by Blitnoï)
+msgctxt "blitnoi"
+msgid "No options to select"
+msgstr ""
+
+#. st.chat_input placeholder (sent by Blitnoï)
+msgctxt "blitnoi"
+msgid "Your message"
+msgstr ""
+
+#. st.spinner (sent by Blitnoï)
+msgctxt "blitnoi"
+msgid "In progress..."
+msgstr ""
+
+#. st.form_submit_button (sent by Blitnoï)
+msgctxt "blitnoi"
+msgid "Submit"
+msgstr ""
+
+#. st.file_uploader (patched frontend)
+msgctxt "blitnoi"
+msgid "Drag and drop a file here"
+msgstr ""
+
+#. st.file_uploader (patched frontend)
+msgctxt "blitnoi"
+msgid "Drag and drop files here"
+msgstr ""
+
+#. st.file_uploader (patched frontend)
+msgctxt "blitnoi"
+msgid "Drag and drop directories here"
+msgstr ""
+
+#. st.file_uploader (patched frontend)
+msgctxt "blitnoi"
+msgid "Upload"
+msgstr ""
+
+#. st.file_uploader (patched frontend)
+msgctxt "blitnoi"
+msgid "Upload directories"
+msgstr ""
+
+#. st.file_uploader (patched frontend)
+msgctxt "blitnoi"
+msgid "{size} per file"
+msgstr ""
+
+#. Upload errors (patched frontend)
+msgctxt "blitnoi"
+msgid "File must be {size} or smaller."
+msgstr ""
+
+#. Upload errors (patched frontend)
+msgctxt "blitnoi"
+msgid "{type} files are not allowed."
+msgstr ""
+
+#. Upload errors (patched frontend)
+msgctxt "blitnoi"
+msgid "This type of files are not allowed."
+msgstr ""
+
+#. Upload errors (patched frontend)
+msgctxt "blitnoi"
+msgid "File size is too small."
+msgstr ""
+
+#. Upload errors (patched frontend)
+msgctxt "blitnoi"
+msgid "Only one file is allowed."
+msgstr ""
+
+#. Upload errors (patched frontend)
+msgctxt "blitnoi"
+msgid "Upload failed"
+msgstr ""
+
+#. Remove button of an uploaded file and of a st.multiselect option (patched frontend)
+msgctxt "blitnoi"
+msgid "Remove {name}"
+msgstr ""
+
+#. Cancel button of a file being uploaded (patched frontend)
+msgctxt "blitnoi"
+msgid "Cancel upload of {name}"
+msgstr ""
+
+#. Input instructions (patched frontend)
+msgctxt "blitnoi"
+msgid "Press Enter to apply"
+msgstr ""
+
+#. Input instructions (patched frontend)
+msgctxt "blitnoi"
+msgid "Press Enter to submit form"
+msgstr ""
+
+#. Input instructions (patched frontend)
+msgctxt "blitnoi"
+msgid "Press ⌘+Enter to apply"
+msgstr ""
+
+#. Input instructions (patched frontend)
+msgctxt "blitnoi"
+msgid "Press ⌘+Enter to submit form"
+msgstr ""
+
+#. Input instructions (patched frontend)
+msgctxt "blitnoi"
+msgid "Press Ctrl+Enter to apply"
+msgstr ""
+
+#. Input instructions (patched frontend)
+msgctxt "blitnoi"
+msgid "Press Ctrl+Enter to submit form"
+msgstr ""
+
+#. st.multiselect and st.selectbox dropdowns; dataframe column menu (patched frontend)
+msgctxt "blitnoi"
+msgid "Select all"
+msgstr ""
+
+#. st.multiselect and st.selectbox dropdowns; dataframe column menu (patched frontend)
+msgctxt "blitnoi"
+msgid "Select {n} matches"
+msgstr ""
+
+#. st.multiselect and st.selectbox dropdowns; dataframe column menu (patched frontend)
+msgctxt "blitnoi"
+msgid "No results"
+msgstr ""
+
+#. st.multiselect and st.selectbox dropdowns; dataframe column menu (patched frontend)
+msgctxt "blitnoi"
+msgid "You can only select up to {n} option. Remove an option first."
+msgstr ""
+
+#. st.multiselect and st.selectbox dropdowns; dataframe column menu (patched frontend)
+msgctxt "blitnoi"
+msgid "You can only select up to {n} options. Remove an option first."
+msgstr ""
+
+#. st.multiselect and st.selectbox dropdowns; dataframe column menu (patched frontend)
+msgctxt "blitnoi"
+msgid "Clear all"
+msgstr ""
+
+#. st.multiselect and st.selectbox dropdowns; dataframe column menu (patched frontend)
+msgctxt "blitnoi"
+msgid "Clear value"
+msgstr ""
+
+#. st.multiselect and st.selectbox dropdowns; dataframe column menu (patched frontend)
+msgctxt "blitnoi"
+msgid "Open"
+msgstr ""
+
+#. st.radio (patched frontend)
+msgctxt "blitnoi"
+msgid "No options to select."
+msgstr ""
+
+#. st.date_input (patched frontend)
+msgctxt "blitnoi"
+msgid "Past Week"
+msgstr ""
+
+#. st.date_input (patched frontend)
+msgctxt "blitnoi"
+msgid "Past Month"
+msgstr ""
+
+#. st.date_input (patched frontend)
+msgctxt "blitnoi"
+msgid "Past 3 Months"
+msgstr ""
+
+#. st.date_input (patched frontend)
+msgctxt "blitnoi"
+msgid "Past 6 Months"
+msgstr ""
+
+#. st.date_input (patched frontend)
+msgctxt "blitnoi"
+msgid "Past Year"
+msgstr ""
+
+#. st.date_input (patched frontend)
+msgctxt "blitnoi"
+msgid "Past 2 Years"
+msgstr ""
+
+#. st.date_input (patched frontend)
+msgctxt "blitnoi"
+msgid "Date range"
+msgstr ""
+
+#. st.date_input (patched frontend)
+msgctxt "blitnoi"
+msgid "Choose date"
+msgstr ""
+
+#. st.date_input (patched frontend)
+msgctxt "blitnoi"
+msgid "Choose date range"
+msgstr ""
+
+#. st.date_input (patched frontend)
+msgctxt "blitnoi"
+msgid "Quick select a date range"
+msgstr ""
+
+#. st.date_input (patched frontend)
+msgctxt "blitnoi"
+msgid "Use arrow keys to navigate dates. Enter to select. Escape to close."
+msgstr ""
+
+#. st.datetime_input (patched frontend)
+msgctxt "blitnoi"
+msgid "Choose date and time"
+msgstr ""
+
+#. st.datetime_input (patched frontend)
+msgctxt "blitnoi"
+msgid "Use arrow keys to navigate. Enter to select. Tab to switch between calendar and time. Escape to close."
+msgstr ""
+
+#. st.text_input(type="password") (patched frontend)
+msgctxt "blitnoi"
+msgid "Show password"
+msgstr ""
+
+#. st.text_input(type="password") (patched frontend)
+msgctxt "blitnoi"
+msgid "Hide password"
+msgstr ""
+
+#. st.camera_input (patched frontend)
+msgctxt "blitnoi"
+msgid "Take Photo"
+msgstr ""
+
+#. st.camera_input (patched frontend)
+msgctxt "blitnoi"
+msgid "Switch camera"
+msgstr ""
+
+#. st.camera_input (patched frontend)
+msgctxt "blitnoi"
+msgid "Uploading..."
+msgstr ""
+
+#. st.chat_input attachments (patched frontend)
+msgctxt "blitnoi"
+msgid "Upload or drag and drop a file"
+msgstr ""
+
+#. st.chat_input attachments (patched frontend)
+msgctxt "blitnoi"
+msgid "Upload or drag and drop files"
+msgstr ""
+
+#. st.chat_input attachments (patched frontend)
+msgctxt "blitnoi"
+msgid "Upload or drag and drop a directory"
+msgstr ""
+
+#. st.chat_input attachments (patched frontend)
+msgctxt "blitnoi"
+msgid "Upload a file"
+msgstr ""
+
+#. st.chat_input attachments (patched frontend)
+msgctxt "blitnoi"
+msgid "Upload files"
+msgstr ""
+
+#. st.chat_input attachments (patched frontend)
+msgctxt "blitnoi"
+msgid "Upload a directory"
+msgstr ""
+
+#. Dataframe toolbar (patched frontend)
+msgctxt "blitnoi"
+msgid "Download as CSV"
+msgstr ""
+
+#. Dataframe toolbar (patched frontend)
+msgctxt "blitnoi"
+msgid "Search"
+msgstr ""
+
+#. Dataframe toolbar (patched frontend)
+msgctxt "blitnoi"
+msgid "Show/hide columns"
+msgstr ""
+
+#. Dataframe toolbar (patched frontend)
+msgctxt "blitnoi"
+msgid "Add row"
+msgstr ""
+
+#. Dataframe toolbar (patched frontend)
+msgctxt "blitnoi"
+msgid "Delete row(s)"
+msgstr ""
+
+#. Element toolbar (patched frontend)
+msgctxt "blitnoi"
+msgid "Fullscreen"
+msgstr ""
+
+#. Element toolbar (patched frontend)
+msgctxt "blitnoi"
+msgid "Close fullscreen"
+msgstr ""
+
+#. st.pagination (patched frontend)
+msgctxt "blitnoi"
+msgid "Pagination"
+msgstr ""
+
+#. st.pagination (patched frontend)
+msgctxt "blitnoi"
+msgid "Previous page"
+msgstr ""
+
+#. st.pagination (patched frontend)
+msgctxt "blitnoi"
+msgid "Page {page}"
+msgstr ""
+
+#. st.pagination (patched frontend)
+msgctxt "blitnoi"
+msgid "Next page"
+msgstr ""
+
+#. Main menu; status widget (patched frontend)
+msgctxt "blitnoi"
+msgid "Rerun"
+msgstr ""
+
+#. Main menu; status widget (patched frontend)
+msgctxt "blitnoi"
+msgid "Clear cache"
+msgstr ""
+
+#. Main menu; status widget (patched frontend)
+msgctxt "blitnoi"
+msgid "Print"
+msgstr ""
+
+#. Main menu; status widget (patched frontend)
+msgctxt "blitnoi"
+msgid "Record screen"
+msgstr ""
+
+#. Main menu; status widget (patched frontend)
+msgctxt "blitnoi"
+msgid "Cancel recording"
+msgstr ""
+
+#. Main menu; status widget (patched frontend)
+msgctxt "blitnoi"
+msgid "Stop recording"
+msgstr ""
+
+#. Main menu; status widget (patched frontend)
+msgctxt "blitnoi"
+msgid "Report a bug"
+msgstr ""
+
+#. Main menu; status widget (patched frontend)
+msgctxt "blitnoi"
+msgid "Get help"
+msgstr ""
+
+#. Main menu; status widget (patched frontend)
+msgctxt "blitnoi"
+msgid "About"
+msgstr ""
+
+#. Main menu; status widget (patched frontend)
+msgctxt "blitnoi"
+msgid "Deploy"
+msgstr ""
+
+#. Main menu; status widget (patched frontend)
+msgctxt "blitnoi"
+msgid "Auto rerun"
+msgstr ""
+
+#. Theme choices of the main menu (patched frontend)
+msgctxt "blitnoi"
+msgid "System"
+msgstr ""
+
+#. Theme choices of the main menu (patched frontend)
+msgctxt "blitnoi"
+msgid "Light"
+msgstr ""
+
+#. Theme choices of the main menu (patched frontend)
+msgctxt "blitnoi"
+msgid "Dark"
+msgstr ""
+
+#. Dialogs (patched frontend)
+msgctxt "blitnoi"
+msgid "Record a screencast"
+msgstr ""
+
+#. Dialogs (patched frontend)
+msgctxt "blitnoi"
+msgid "Clear caches"
+msgstr ""
+
+#. Dialogs (patched frontend)
+msgctxt "blitnoi"
+msgid "Cancel"
+msgstr ""
+
+#. Dialogs (patched frontend)
+msgctxt "blitnoi"
+msgid "Made with Blitnoï v{version}"
+msgstr ""
+
+#. Status and connection (patched frontend)
+msgctxt "blitnoi"
+msgid "Running..."
+msgstr ""
+
+#. Status and connection (patched frontend)
+msgctxt "blitnoi"
+msgid "Stop"
+msgstr ""
+
+#. Status and connection (patched frontend)
+msgctxt "blitnoi"
+msgid "Stopping..."
+msgstr ""
+
+#. Status and connection (patched frontend)
+msgctxt "blitnoi"
+msgid "File change."
+msgstr ""
+
+#. Status and connection (patched frontend)
+msgctxt "blitnoi"
+msgid "Always rerun"
+msgstr ""
+
+#. Status and connection (patched frontend)
+msgctxt "blitnoi"
+msgid "Connecting"
+msgstr ""
+
+#. Status and connection (patched frontend)
+msgctxt "blitnoi"
+msgid "Connecting to Blitnoï server"
+msgstr ""
+
+#. Status and connection (patched frontend)
+msgctxt "blitnoi"
+msgid "Unable to connect to Blitnoï server"
+msgstr ""
+
+#. Status and connection (patched frontend)
+msgctxt "blitnoi"
+msgid "Error"
+msgstr ""
+
+#. Status and connection (patched frontend)
+msgctxt "blitnoi"
+msgid "Please wait..."
+msgstr ""
+
+#. Status and connection (patched frontend)
+msgctxt "blitnoi"
+msgid "Connection lost. Please wait for the app to reconnect, then try again."
+msgstr ""
+
+#. Page shell: the link the first Tab shows (patched frontend)
+msgctxt "blitnoi"
+msgid "Skip to main content"
+msgstr ""
+
+#. Theme of the settings, not translated: the frontend also uses it as the theme's key
+msgctxt "blitnoi"
+msgid "Use system setting"
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "Sign in"
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "Username"
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "Password"
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "Incorrect username or password."
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "Signing in is unavailable. Try again in a moment."
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "Too many attempts. Try again in {time}."
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "The server is busy. Try again in a moment."
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "{n} seconds"
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "{n} minutes"
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "Or sign in with"
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "Sign in with"
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "single sign-on"
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "Change your password"
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "Choose a new password to go on."
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "Current password"
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "New password"
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "New password, again"
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "Change password"
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "Choose your password"
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "Choose a password for the account {username}."
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "Set password"
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "Your password is set. Sign in with it."
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "Your password is changed."
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "Back to the app"
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "This link is invalid or has expired. Ask an administrator for a new one."
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "The current password is incorrect."
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "The two passwords are not the same."
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "The password must be at least {n} characters."
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "The password must be at most 128 characters."
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "The password must not be your username, your email address or the app's name."
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "This password is too common. Choose another."
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "Your password is the directory's: change it there."
+msgstr ""
+
+#. the sign-in pages Blitnoï serves, docs/specs/speci_issue_8518.md (served by Blitnoï)
+msgctxt "blitnoi"
+msgid "At least {n} characters. Any character is allowed, spaces included."
+msgstr ""
+
+#. the caption below a table a PDF or PNG export cut, docs/specs/speci_issue_11832.md (sent by Blitnoï)
+msgctxt "blitnoi"
+msgid "Showing the first {shown} of {total} rows."
+msgstr ""
+
+#. form validation, docs/specs/speci_issue_7165.md (sent by Blitnoï)
+msgctxt "blitnoi"
+msgid "This field is required."
+msgstr ""
+
+#. form validation, docs/specs/speci_issue_7165.md (sent by Blitnoï)
+msgctxt "blitnoi"
+msgid "This form was not submitted. Fix the {n} error in the form and submit again."
+msgstr ""
+
+#. form validation, docs/specs/speci_issue_7165.md (sent by Blitnoï)
+msgctxt "blitnoi"
+msgid "This form was not submitted. Fix the {n} errors in the form and submit again."
+msgstr ""

@@ -1,0 +1,77 @@
+# The apps that bench/bench_apps.py runs with Streamlit and with Blitnoï:
+# apps that others wrote, unchanged, so that what the comparison measures is
+# not what Blitnoï's authors chose to write. scripts/fetch-corpus.py
+# --manifest bench/corpus.toml fetches each repository, at its commit, into
+# bench/corpus/<name>/, which git ignores.
+#
+# Each repository has, as in compat/corpus.toml:
+#   url, commit, license  where it comes from; "none" for a repository that
+#                         states no license, which is fetched to be run and
+#                         never copied into this one
+#   apps                  the entry scripts, as paths from the repository's
+#                         root; each app runs from its script's directory,
+#                         with the .streamlit/config.toml it has there
+#   grow                  for an app that makes its own dataset: the rows
+#                         it makes, and the replacements that make a copy
+#                         of its script make more (see below)
+#
+# Only apps that need no key, no secret and no service: their data is
+# synthetic or comes with them.
+
+# Streamlit's reference apps, by the Streamlit team: a BI dashboard, a
+# forecasting app, a review workflow and a chat agent, multipage, with
+# parallel fragments, dialogs, ECharts and a Components v2 pivot table.
+# They ask for Streamlit 1.67 and, for the dashboard, streamlit-pivot.
+[[repo]]
+name = "demos"
+url = "https://github.com/streamlit/demos"
+commit = "e438289e23cb226e68a176ee6f725cf8295057a7"
+license = "none"
+apps = [
+    "bi-dashboard/streamlit_app.py",
+    "forecasting-app/streamlit_app.py",
+    "workflow-app/streamlit_app.py",
+    "agent-app/streamlit_app.py",
+]
+
+# Streamlit's templates and demos, as compat/corpus.toml has them.
+[[repo]]
+name = "gdp-dashboard-template"
+url = "https://github.com/streamlit/gdp-dashboard-template"
+commit = "bde277efa52abe8d992c4d044af90ecde5085e23"
+license = "Apache-2.0"
+apps = ["streamlit_app.py"]
+
+[[repo]]
+name = "demo-seattle-weather"
+url = "https://github.com/streamlit/demo-seattle-weather"
+commit = "60454c7041f9896bceca20ca456a107783089776"
+license = "Apache-2.0"
+apps = ["streamlit_app.py"]
+
+[[repo]]
+name = "support-tickets-template"
+url = "https://github.com/streamlit/support-tickets-template"
+commit = "7f3ffe38d0a8719631ff802f066ed0b4589e2c20"
+license = "Apache-2.0"
+apps = ["streamlit_app.py"]
+
+# The app makes its 100 tickets itself, shows them in a table that can be
+# edited and draws two charts of them. `bench_apps.py --rows` also runs
+# copies of it that make more: the same script but for these replacements,
+# each of which has to be found in it. It is the corpus's measure of large
+# data, and a stress: nobody wrote the app for 100,000 tickets.
+[repo.grow]
+rows = 100
+replace = [
+    ["range(1100, 1000, -1)", "range(1000 + {rows}, 1000, -1)"],
+    ["size=100", "size={rows}"],
+    ["for _ in range(100)", "for _ in range({rows})"],
+]
+
+[[repo]]
+name = "Interactive-Data-Explorer"
+url = "https://github.com/streamlit/Interactive-Data-Explorer"
+commit = "128499ebcdc84dac89876100e47c1830149dddd4"
+license = "Apache-2.0"
+apps = ["streamlit_app.py"]

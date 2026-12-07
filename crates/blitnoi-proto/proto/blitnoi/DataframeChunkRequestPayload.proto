@@ -1,0 +1,16 @@
+// Blitnoï's fields of Streamlit's `DataframeChunkRequestPayload`
+// (streamlit/proto/BackMsg.proto), for the session protocol's lazy dataframe
+// resolver (docs/specs/session_protocol.md, S-30). build.rs adds them to the
+// generated message; the vendored file stays as it is. Field numbers are
+// recorded in FIELDS.md.
+
+syntax = "proto3";
+
+package blitnoi;
+
+message DataframeChunkRequestPayload {
+  // The columns the chunk is projected onto, in this order; all columns when
+  // empty. The resolver rejects unknown or repeated names. A filter is part
+  // of the source's identity (its revision), not of a selection.
+  repeated string blitnoi_columns = 1011;
+}

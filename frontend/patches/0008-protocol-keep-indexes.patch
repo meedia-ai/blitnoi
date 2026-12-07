@@ -1,0 +1,656 @@
+--- a/frontend/connection/src/SessionState.ts
++++ b/frontend/connection/src/SessionState.ts
+@@ -28,9 +28,7 @@
+ 
+ export function contentHash(bytes: Uint8Array): string {
+   // A zero-copy view also accepts protobuf buffers from another realm.
+-  return bytesToHex(
+-    blake3(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength))
+-  )
++  return bytesToHex(blake3(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)))
+ }
+ 
+ export interface AppliedSessionUpdate {
+@@ -79,13 +77,39 @@
+       this.paths.set(path, key)
+       changed.add(key)
+       removed.delete(key)
+-      if (this.nodes.size > this.maxNodes)
+-        throw new Error("resource_exhausted")
++      if (this.nodes.size > this.maxNodes) throw new Error("resource_exhausted")
+     }
+     const existing = (key: Integer): SessionNode => {
+       const node = this.nodes.get(integer(key).toString())
+       if (!node) throw new Error("unknown_node")
+       return node
++    }
++    // Renewal changes only run metadata. Paths and content were validated on
++    // insertion; immutable node copies keep prior projections safe to retain.
++    const renew = (
++      node: SessionNode,
++      runId: string,
++      fragmentId = node.fragmentId,
++      activeScriptHash = node.activeScriptHash
++    ): void => {
++      if (
++        node.runId === runId &&
++        node.fragmentId === fragmentId &&
++        node.activeScriptHash === activeScriptHash
++      )
++        return
++      const key = integer(node.key).toString()
++      if (!before.has(key)) before.set(key, node)
++      this.nodes.set(
++        key,
++        protocol.Node.create({
++          ...node,
++          runId,
++          fragmentId,
++          activeScriptHash,
++        })
++      )
++      changed.add(key)
+     }
+     const touchParents = (node: SessionNode, runId: string): void => {
+       for (let depth = 2; depth < node.path.length; depth++) {
+@@ -94,48 +118,37 @@
+         if (!parent || parent.content?.kind !== protocol.Content.Kind.BLOCK) {
+           throw new Error("missing_parent")
+         }
+-        if (parent.runId !== runId) {
+-          replace(protocol.Node.create({ ...parent, runId }))
+-        }
++        renew(parent, runId)
+       }
+     }
+     try {
+       for (const operation of update.operations ?? []) {
+         if (operation.insert || operation.replace) {
+-          const node = protocol.Node.create(
+-            operation.insert ?? operation.replace!
+-          )
++          const node = protocol.Node.create(operation.insert ?? operation.replace!)
+           if (operation.replace) existing(node.key)
+           replace(node)
+           touchParents(node, node.runId)
+         } else if (operation.keep) {
+           const keep = operation.keep
+-          const keys = [...(keep.keys ?? [])].map(key =>
+-            integer(key).toString()
+-          )
++          let count = keep.keys?.length ?? 0
++          if (count > this.maxNodes) throw new Error("resource_exhausted")
++          const visit = (key: string): void => {
++            const node = this.nodes.get(key)
++            if (!node) throw new Error("unknown_node")
++            const runId = keep.runId ?? ""
++            renew(node, runId, keep.fragmentId ?? "", keep.activeScriptHash ?? "")
++            touchParents(node, runId)
++          }
++          for (const key of keep.keys ?? []) visit(integer(key).toString())
+           for (const range of keep.ranges ?? []) {
+             const first = integer(range.first)
+             const last = integer(range.last)
+-            if (
+-              last < first ||
+-              last - first + BigInt(keys.length) >= BigInt(this.maxNodes)
+-            ) {
++            const length = last - first + 1n
++            if (last < first || length > BigInt(this.maxNodes - count))
+               throw new Error("invalid_range")
+-            }
+-            for (let key = first; key <= last; key++) keys.push(key.toString())
+-          }
+-          if (keys.length > this.maxNodes)
+-            throw new Error("resource_exhausted")
+-          for (const key of keys) {
+-            const node = existing({ toString: () => key })
+-            const next = protocol.Node.create({
+-              ...node,
+-              runId: keep.runId ?? "",
+-              fragmentId: keep.fragmentId ?? "",
+-              activeScriptHash: keep.activeScriptHash ?? "",
+-            })
+-            replace(next)
+-            touchParents(next, next.runId)
++            count += Number(length)
++            // Visit the compact range directly, without an expanded key array.
++            for (let key = first; key <= last; key++) visit(key.toString())
+           }
+         } else if (operation.remove) {
+           for (const value of operation.remove.keys ?? []) {
+@@ -185,8 +198,7 @@
+         else this.nodes.delete(key)
+       }
+       this.paths.clear()
+-      for (const [key, node] of this.nodes)
+-        this.paths.set(node.path.join("/"), key)
++      for (const [key, node] of this.nodes) this.paths.set(node.path.join("/"), key)
+       throw error
+     }
+     this.revision = { ...revision }
+@@ -207,17 +219,12 @@
+         throw new Error("duplicate_node")
+       replacement.nodes.set(key, node)
+       replacement.paths.set(path, key)
+-      if (replacement.nodes.size > this.maxNodes)
+-        throw new Error("resource_exhausted")
++      if (replacement.nodes.size > this.maxNodes) throw new Error("resource_exhausted")
+     }
+     for (const node of replacement.nodes.values()) {
+       for (let depth = 2; depth < node.path.length; depth++) {
+         const key = replacement.paths.get(node.path.slice(0, depth).join("/"))
+-        if (
+-          !key ||
+-          replacement.nodes.get(key)?.content?.kind !==
+-            protocol.Content.Kind.BLOCK
+-        ) {
++        if (!key || replacement.nodes.get(key)?.content?.kind !== protocol.Content.Kind.BLOCK) {
+           throw new Error("missing_parent")
+         }
+       }
+@@ -235,10 +242,7 @@
+       node.path.length < 2 ||
+       node.path.length > this.maxDepth ||
+       node.path[0] > 3 ||
+-      node.path.some(
+-        index =>
+-          !Number.isInteger(index) || index < 0 || index >= this.maxNodes
+-      )
++      node.path.some(index => !Number.isInteger(index) || index < 0 || index >= this.maxNodes)
+     )
+       throw new Error("invalid_node")
+   }
+@@ -285,17 +289,11 @@
+   }
+ 
+   finish(): blitnoi.session.v1.Snapshot {
+-    if (
+-      this.offset !== this.bytes.length ||
+-      contentHash(this.bytes) !== this.begin.hash
+-    ) {
++    if (this.offset !== this.bytes.length || contentHash(this.bytes) !== this.begin.hash) {
+       throw new Error("snapshot_integrity")
+     }
+     const snapshot = protocol.Snapshot.decode(this.bytes)
+-    if (
+-      !snapshot.revision ||
+-      !sameRevision(snapshot.revision, this.begin.revision!)
+-    ) {
++    if (!snapshot.revision || !sameRevision(snapshot.revision, this.begin.revision!)) {
+       throw new Error("snapshot_revision")
+     }
+     return snapshot
+--- a/frontend/connection/src/SessionState.test.ts
++++ b/frontend/connection/src/SessionState.test.ts
+@@ -1,20 +1,13 @@
+ // Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
+ import { blitnoi } from "@streamlit/protobuf"
+-import {
+-  SessionState,
+-  SnapshotStaging,
+-  contentHash,
+-  integer,
+-} from "./SessionState"
++import { SessionState, SnapshotStaging, contentHash, integer } from "./SessionState"
+ 
+ const protocol = blitnoi.session.v1
+-const revision = (
+-  version: number
+-): blitnoi.session.v1.Revision.$Properties => ({ epoch: "epoch", version })
+-const element = (
+-  key: number,
+-  path: number[]
+-): blitnoi.session.v1.Node.$Properties => ({
++const revision = (version: number): blitnoi.session.v1.Revision.$Properties => ({
++  epoch: "epoch",
++  version,
++})
++const element = (key: number, path: number[]): blitnoi.session.v1.Node.$Properties => ({
+   key,
+   path,
+   generation: 1,
+@@ -146,9 +139,7 @@
+     const bytes = protocol.Snapshot.encode({
+       protocolVersion: 1,
+       revision: revision(20),
+-      nodes: Array.from({ length: 100 }, (_, index) =>
+-        element(index + 1, [0, index])
+-      ),
++      nodes: Array.from({ length: 100 }, (_, index) => element(index + 1, [0, index])),
+     }).finish()
+     const staging = new SnapshotStaging(
+       {
+@@ -201,10 +192,72 @@
+       },
+       1024
+     )
+-    expect(() =>
+-      staging.append({ id: 1, offset: 1, data: bytes, last: true })
+-    ).toThrow("invalid_snapshot_chunk")
++    expect(() => staging.append({ id: 1, offset: 1, data: bytes, last: true })).toThrow(
++      "invalid_snapshot_chunk"
++    )
+     staging.append({ id: 1, offset: 0, data: bytes, last: true })
+     expect(() => staging.finish()).toThrow("snapshot_integrity")
+   })
+ })
++
++it("shares duplicate keeps, accepts a full-capacity range and preserves older nodes", () => {
++  const model = new SessionState(4)
++  model.replaceSnapshot({
++    protocolVersion: 1,
++    revision: revision(1),
++    nodes: Array.from({ length: 4 }, (_, i) => element(i + 1, [0, i])),
++  })
++  const original = [...model.nodes.values()]
++  const operation = {
++    keep: {
++      ranges: [{ first: 1, last: 4 }],
++      runId: "second",
++      fragmentId: "fragment",
++      activeScriptHash: "page",
++    },
++  }
++  const changed = model.apply({ baseVersion: 1, revision: revision(2), operations: [operation] })
++  expect(changed.changed.size).toBe(4)
++  expect(original.map(node => node.runId)).toEqual(Array(4).fill("first"))
++  const retained = [...model.nodes.values()]
++  const duplicate = model.apply({ baseVersion: 2, revision: revision(3), operations: [operation] })
++  expect(duplicate.changed.size).toBe(0)
++  retained.forEach((node, i) => {
++    expect(model.nodes.get(String(i + 1))).toBe(node)
++    expect(node.fragmentId).toBe("fragment")
++    expect(node.activeScriptHash).toBe("page")
++  })
++})
++
++it("rolls back renewal, parents and structural edits after a late invalid range", () => {
++  const model = new SessionState(4)
++  model.replaceSnapshot({
++    protocolVersion: 1,
++    revision: revision(1),
++    nodes: [
++      { ...element(1, [0, 0]), content: { kind: protocol.Content.Kind.BLOCK } },
++      element(2, [0, 0, 0]),
++    ],
++  })
++  const original = [...model.nodes.values()]
++  expect(() =>
++    model.apply({
++      baseVersion: 1,
++      revision: revision(2),
++      operations: [
++        { keep: { keys: [2], runId: "second", fragmentId: "fragment" } },
++        { relocate: { key: 2, path: [0, 0, 1] } },
++        { keep: { ranges: [{ first: 1, last: 5 }], runId: "third" } },
++      ],
++    })
++  ).toThrow("invalid_range")
++  expect(integer(model.revision.version)).toBe(1n)
++  original.forEach(node => expect(model.nodes.get(integer(node.key).toString())).toBe(node))
++  // The path index must also be restored: this insertion would collide if not.
++  model.apply({
++    baseVersion: 1,
++    revision: revision(2),
++    operations: [{ insert: element(3, [0, 0, 1]) }],
++  })
++  expect(model.nodes.size).toBe(3)
++})
+--- a/frontend/lib/src/render-tree/SessionRenderTree.ts
++++ b/frontend/lib/src/render-tree/SessionRenderTree.ts
+@@ -1,11 +1,5 @@
+ // Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
+-import {
+-  Block,
+-  Element,
+-  ForwardMsgMetadata,
+-  Transient,
+-  type Logo,
+-} from "@streamlit/protobuf"
++import { Block, Element, ForwardMsgMetadata, Transient, type Logo } from "@streamlit/protobuf"
+ import {
+   integer,
+   type AppliedSessionUpdate,
+@@ -19,7 +13,11 @@
+ import { ElementNode } from "./ElementNode"
+ import { TransientNode } from "./TransientNode"
+ 
++const samePath = (a: number[], b: number[]): boolean =>
++  a === b || (a.length === b.length && a.every((part, index) => part === b[index]))
++
+ interface Decoded {
++  metadata: ForwardMsgMetadata
+   generation: string
+   element?: Element
+   block?: Block
+@@ -35,6 +33,7 @@
+ export class SessionRenderTree {
+   private readonly paths = new Map<string, number[]>()
+   private readonly children = new Map<string, Map<number, string>>()
++  private readonly childOrder = new Map<string, string[]>()
+   private readonly decoded = new Map<string, Decoded>()
+   private readonly rendered = new Map<string, AppNode>()
+   private readonly roots: BlockNode[] = []
+@@ -70,6 +69,7 @@
+   reset(): void {
+     this.paths.clear()
+     this.children.clear()
++    this.childOrder.clear()
+     this.decoded.clear()
+     this.rendered.clear()
+     this.roots.length = 0
+@@ -80,16 +80,19 @@
+     const dirtyRoots = new Set<number>()
+     const invalidate = (path: number[]): void => {
+       dirtyRoots.add(path[0])
+-      for (let depth = 2; depth <= path.length; depth++)
+-        dirty.add(path.slice(0, depth).join("/"))
++      for (let depth = 2; depth <= path.length; depth++) dirty.add(path.slice(0, depth).join("/"))
+     }
+     for (const key of [...update.removed, ...update.changed]) {
+       const previous = this.paths.get(key)
+-      if (previous) {
++      const next = model.nodes.get(key)
++      if (previous && (!next || !samePath(previous, next.path))) {
+         invalidate(previous)
+-        this.children
+-          .get(previous.slice(0, -1).join("/"))
+-          ?.delete(previous[previous.length - 1])
++        const parent = previous.slice(0, -1).join("/")
++        const children = this.children.get(parent)
++        children?.delete(previous[previous.length - 1])
++        if (!children?.size) this.children.delete(parent)
++        this.childOrder.delete(parent)
++        this.childOrder.delete(previous.join("/"))
+         this.paths.delete(key)
+       }
+     }
+@@ -100,23 +103,28 @@
+     for (const key of update.changed) {
+       const node = model.nodes.get(key)
+       if (!node) continue
+-      this.paths.set(key, node.path)
+-      const parent = node.path.slice(0, -1).join("/")
+-      let children = this.children.get(parent)
+-      if (!children) {
+-        children = new Map()
+-        this.children.set(parent, children)
+-      }
+-      children.set(node.path[node.path.length - 1], key)
++      if (!this.paths.has(key)) {
++        this.paths.set(key, node.path)
++        const parent = node.path.slice(0, -1).join("/")
++        let children = this.children.get(parent)
++        if (!children) {
++          children = new Map()
++          this.children.set(parent, children)
++        }
++        children.set(node.path[node.path.length - 1], key)
++        this.childOrder.delete(parent)
++      }
+       invalidate(node.path)
+     }
+-    for (const [parent, children] of this.children)
+-      if (children.size === 0) this.children.delete(parent)
+     const renderChildren = (path: string): AppNode[] => {
+-      const children = [...(this.children.get(path)?.entries() ?? [])].sort(
+-        ([a], [b]) => a - b
+-      )
+-      return children.map(([, key]) => render(key))
++      let order = this.childOrder.get(path)
++      if (!order) {
++        order = [...(this.children.get(path)?.entries() ?? [])]
++          .sort(([a], [b]) => a - b)
++          .map(([, key]) => key)
++        this.childOrder.set(path, order)
++      }
++      return order.map(key => render(key))
+     }
+     const render = (key: string): AppNode => {
+       const node = model.nodes.get(key)
+@@ -147,10 +155,7 @@
+         } else {
+           anchor = new ElementNode(
+             decoded.element ?? makeElementWithInfoText("Loading..."),
+-            ForwardMsgMetadata.create({
+-              deltaPath: node.path,
+-              activeScriptHash: node.activeScriptHash,
+-            }),
++            decoded.metadata,
+             node.runId,
+             node.activeScriptHash,
+             node.fragmentId,
+@@ -199,10 +204,7 @@
+         )
+       }
+     }
+-    let root = new AppRoot(
+-      this.mainScriptHash,
+-      new BlockNode(this.mainScriptHash, [...this.roots])
+-    )
++    let root = new AppRoot(this.mainScriptHash, new BlockNode(this.mainScriptHash, [...this.roots]))
+     if (this.logo)
+       root = root.appRootWithLogo(this.logo, {
+         activeScriptHash: this.mainScriptHash,
+@@ -246,12 +248,7 @@
+     })
+   }
+ 
+-  failed(
+-    model: SessionState,
+-    key: string,
+-    epoch: string,
+-    generation: string
+-  ): AppRoot | undefined {
++  failed(model: SessionState, key: string, epoch: string, generation: string): AppRoot | undefined {
+     const node = model.nodes.get(key)
+     if (
+       !node ||
+@@ -277,15 +274,11 @@
+   effect(model: SessionState, effect: SessionNode): AppRoot | undefined {
+     const key = integer(effect.key).toString()
+     const current = model.nodes.get(key)
+-    if (!current || integer(current.generation) !== integer(effect.generation))
+-      return undefined
++    if (!current || integer(current.generation) !== integer(effect.generation)) return undefined
+     const decoded = this.decode(key, current)
+     if (effect.content?.kind === 1)
+       decoded.block = Block.decode(effect.content.data ?? new Uint8Array())
+-    else
+-      decoded.element = Element.decode(
+-        effect.content?.data ?? new Uint8Array()
+-      )
++    else decoded.element = Element.decode(effect.content?.data ?? new Uint8Array())
+     return this.apply(model, {
+       changed: new Set([key]),
+       removed: new Set(),
+@@ -300,27 +293,37 @@
+       const previous = decoded
+       decoded = {
+         generation,
+-        element: node.content?.payloads?.length
+-          ? previous?.element
+-          : undefined,
++        metadata:
++          previous?.metadata ??
++          ForwardMsgMetadata.create({
++            deltaPath: node.path,
++            activeScriptHash: node.activeScriptHash,
++          }),
++        element: node.content?.payloads?.length ? previous?.element : undefined,
+         block: node.content?.payloads?.length ? previous?.block : undefined,
+         transients: new Uint8Array(),
+         transientElements: [],
+       }
+       const content = node.content
+       if (content && !content.payloads?.length) {
+-        if (content.kind === 1)
+-          decoded.block = Block.decode(content.data ?? new Uint8Array())
++        if (content.kind === 1) decoded.block = Block.decode(content.data ?? new Uint8Array())
+         else decoded.element = Element.decode(content.data ?? new Uint8Array())
+       }
+       this.decoded.set(key, decoded)
++    }
++    if (
++      !samePath(decoded.metadata.deltaPath, node.path) ||
++      decoded.metadata.activeScriptHash !== node.activeScriptHash
++    ) {
++      decoded.metadata = ForwardMsgMetadata.create({
++        deltaPath: node.path,
++        activeScriptHash: node.activeScriptHash,
++      })
+     }
+     if (decoded.transients !== node.transients) {
+       decoded.transients = node.transients
+       decoded.transientElements = node.transients.length
+-        ? Transient.decode(node.transients).elements.map(element =>
+-            Element.create(element)
+-          )
++        ? Transient.decode(node.transients).elements.map(element => Element.create(element))
+         : []
+     }
+     return decoded
+--- a/frontend/lib/src/render-tree/SessionRenderTree.test.ts
++++ b/frontend/lib/src/render-tree/SessionRenderTree.test.ts
+@@ -5,15 +5,12 @@
+ import { ElementNode } from "./ElementNode"
+ import { TransientNode } from "./TransientNode"
+ 
+-const revision = (
+-  version: number
+-): blitnoi.session.v1.Revision.$Properties => ({ epoch: "epoch", version })
+-const content = (body: string): Uint8Array =>
+-  Element.encode({ markdown: { body } }).finish()
+-const node = (
+-  key: number,
+-  path: number[]
+-): blitnoi.session.v1.Node.$Properties => ({
++const revision = (version: number): blitnoi.session.v1.Revision.$Properties => ({
++  epoch: "epoch",
++  version,
++})
++const content = (body: string): Uint8Array => Element.encode({ markdown: { body } }).finish()
++const node = (key: number, path: number[]): blitnoi.session.v1.Node.$Properties => ({
+   key,
+   path,
+   generation: 1,
+@@ -35,9 +32,7 @@
+   const changed = state.apply({
+     baseVersion: 1,
+     revision: revision(2),
+-    operations: [
+-      { keep: { keys: [1], runId: "second", activeScriptHash: "main" } },
+-    ],
++    operations: [{ keep: { keys: [1], runId: "second", activeScriptHash: "main" } }],
+   })
+   renderer.setRun("main", "second")
+   const after = renderer.apply(state, changed)
+@@ -46,6 +41,10 @@
+     (before.main.children[0] as ElementNode).element
+   )
+   expect(after.main.children[0].scriptRunId).toBe("second")
++  expect(before.main.children[0].scriptRunId).toBe("first")
++  expect((after.main.children[0] as ElementNode).metadata).toBe(
++    (before.main.children[0] as ElementNode).metadata
++  )
+ })
+ 
+ it("removes only explicit keys and follows server path compaction", () => {
+@@ -60,16 +59,11 @@
+   const changed = state.apply({
+     baseVersion: 1,
+     revision: revision(2),
+-    operations: [
+-      { remove: { keys: [1] } },
+-      { relocate: { key: 2, path: [0, 0] } },
+-    ],
++    operations: [{ remove: { keys: [1] } }, { relocate: { key: 2, path: [0, 0] } }],
+   })
+   const after = renderer.apply(state, changed)
+   expect(after.main.children).toHaveLength(1)
+-  expect((after.main.children[0] as ElementNode).metadata.deltaPath).toEqual([
+-    0, 0,
+-  ])
++  expect((after.main.children[0] as ElementNode).metadata.deltaPath).toEqual([0, 0])
+ })
+ 
+ it("retains a transient anchor until the server removes it", () => {
+@@ -113,9 +107,7 @@
+     content: {
+       kind: 0,
+       hash: "external",
+-      payloads: [
+-        { hash: "external", size: 10, url: "_blitnoi/blob/epoch/external" },
+-      ],
++      payloads: [{ hash: "external", size: 10, url: "_blitnoi/blob/epoch/external" }],
+     },
+   }
+   state.replaceSnapshot({
+@@ -133,14 +125,58 @@
+       operations: [{ replace: { ...original, generation: 2 } }],
+     })
+   )
+-  expect(
+-    renderer.hydrate(state, "1", "epoch", "1", content("old"))
+-  ).toBeUndefined()
+-  expect(
+-    renderer.hydrate(state, "1", "previous epoch", "2", content("old"))
+-  ).toBeUndefined()
++  expect(renderer.hydrate(state, "1", "epoch", "1", content("old"))).toBeUndefined()
++  expect(renderer.hydrate(state, "1", "previous epoch", "2", content("old"))).toBeUndefined()
+   const after = renderer.hydrate(state, "1", "epoch", "2", content("new"))
+-  expect((after?.main.children[0] as ElementNode).element.markdown?.body).toBe(
+-    "new"
++  expect((after?.main.children[0] as ElementNode).element.markdown?.body).toBe("new")
++})
++
++it("invalidates sibling order for relocation and insertion, but retains unrelated nodes", () => {
++  const state = new SessionState()
++  state.replaceSnapshot({
++    protocolVersion: 1,
++    revision: revision(1),
++    nodes: [node(1, [0, 0]), node(2, [0, 1]), node(3, [1, 0])],
++  })
++  const renderer = new SessionRenderTree()
++  const before = renderer.snapshot(state)
++  const first = renderer.apply(
++    state,
++    state.apply({
++      baseVersion: 1,
++      revision: revision(2),
++      operations: [
++        { remove: { keys: [1] } },
++        { relocate: { key: 2, path: [0, 0] } },
++        { insert: { ...node(4, [0, 1]), content: { kind: 0, data: content("inserted") } } },
++      ],
++    })
+   )
++  const nodes = first.main.children as ElementNode[]
++  expect(nodes.map(n => n.element.markdown?.body)).toEqual(["same", "inserted"])
++  expect(nodes[0].metadata.deltaPath).toEqual([0, 0])
++  expect((before.main.children[1] as ElementNode).metadata.deltaPath).toEqual([0, 1])
++  expect(first.sidebar).toBe(before.sidebar)
++  const next = renderer.apply(
++    state,
++    state.apply({
++      baseVersion: 2,
++      revision: revision(3),
++      operations: [
++        {
++          keep: {
++            keys: [2],
++            runId: "fragment-run",
++            fragmentId: "fragment",
++            activeScriptHash: "other",
++          },
++        },
++      ],
++    })
++  )
++  const renewed = next.main.children[0] as ElementNode
++  expect(renewed.metadata.activeScriptHash).toBe("other")
++  expect(renewed.fragmentId).toBe("fragment")
++  expect(nodes[0].metadata.activeScriptHash).toBe("main")
++  expect(next.main.children[1]).toBe(nodes[1])
+ })

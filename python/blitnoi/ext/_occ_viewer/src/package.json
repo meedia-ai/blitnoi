@@ -1,0 +1,14 @@
+{
+  "name": "blitnoi-occ-viewer",
+  "private": true,
+  "description": "The 3D viewer of pythonocc shapes (docs/specs/occ_viewer.md); scripts/build-occ-viewer.py bundles it into ../viewer.js",
+  "license": "Apache-2.0",
+  "type": "module",
+  "dependencies": {
+    "three": "0.186.1"
+  },
+  "devDependencies": {
+    "@types/three": "0.186.0",
+    "esbuild": "0.28.2"
+  }
+}

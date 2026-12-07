@@ -1,0 +1,21 @@
+Blitnoï
+Copyright (c) 2026 meeDIA
+
+This product includes software from Streamlit
+(https://github.com/streamlit/streamlit), Copyright (c) Streamlit Inc.
+(2018-2022) Snowflake Inc. (2022-2026), licensed under the Apache License,
+Version 2.0:
+
+- crates/blitnoi-proto/proto/streamlit: Streamlit's protobuf definitions,
+  unmodified, from which the Rust types of blitnoi-proto and the modules of
+  python/blitnoi/proto are generated;
+- crates/blitnoi-py/data: Streamlit's emoji and Material icon names;
+- the Python files whose header says they are adapted from Streamlit, and
+  the messages, signatures and docstrings Blitnoï reproduces to behave as
+  Streamlit does;
+- frontend/patches: changes to the sources of Streamlit's frontend, which
+  scripts/build-session-frontend.py builds, with Streamlit's LICENSE and the
+  NOTICES of its dependencies from the same source archive.
+
+The Rust crates compiled into Blitnoï, and the JavaScript packages bundled
+into it, are listed, with their licenses, in THIRD-PARTY-LICENSES.

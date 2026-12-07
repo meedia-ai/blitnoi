@@ -1,0 +1,87 @@
+[package]
+name = "blitnoi-server"
+description = "HTTP/WebSocket server, session manager and script scheduler for Blitnoï"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+axum = { workspace = true, features = ["multipart", "ws"] }
+base64.workspace = true
+blitnoi-proto.workspace = true
+blitnoi-delta.workspace = true
+blitnoi-storage.workspace = true
+blake2.workspace = true
+blake3.workspace = true
+brotli.workspace = true
+getrandom.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+icu_locale.workspace = true
+bytes.workspace = true
+constant_time_eq.workspace = true
+flate2.workspace = true
+futures-core.workspace = true
+futures-util.workspace = true
+mime_guess.workspace = true
+prost.workspace = true
+ring.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
+uuid = { workspace = true, features = ["v4"] }
+xxhash-rust.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[build-dependencies]
+blake3.workspace = true
+
+[dev-dependencies]
+futures-util.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "test-util", "time"] }
+tokio-tungstenite.workspace = true
+tower = { workspace = true, features = ["util"] }
+
+[[bench]]
+name = "media_cleanup"
+harness = false
+
+[[bench]]
+name = "script_threads"
+harness = false
+
+[[bench]]
+name = "media_references"
+harness = false
+
+[[bench]]
+name = "media_memory"
+harness = false
+
+[[bench]]
+name = "object_stream"
+harness = false
+
+[[bench]]
+name = "file_download"
+harness = false
+
+[[bench]]
+name = "upload_names"
+harness = false
+
+[[bench]]
+name = "transport_compression"
+harness = false
+
+[[bench]]
+name = "session_capacity"
+harness = false
+
+[lints]
+workspace = true

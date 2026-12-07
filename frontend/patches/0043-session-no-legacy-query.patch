@@ -1,0 +1,31 @@
+--- a/frontend/app/src/App.tsx
++++ b/frontend/app/src/App.tsx
+@@ -761,12 +761,10 @@ export class App extends PureComponent<Props, State> {
+ 
+     // In bypass mode the connection opens before host-config answers: the
+     // protocol is the one the served page announces (its build identity is
+-    // written only by a server with the session protocol on). Host-config
+-    // still confirms it, as on the default path.
++    // written by Blitnoï's server). Host-config still confirms it, as on the
++    // default path.
+     if (isHostConfigBypassEnabled() && servedBuild() !== "")
+-      this.sessionProtocolEnabled =
+-        new URLSearchParams(window.location.search).get("blitnoi_protocol") !==
+-        "legacy"
++      this.sessionProtocolEnabled = true
+ 
+     let sessionCallbacks: SessionCallbacks | undefined
+     {
+@@ -875,11 +873,7 @@ export class App extends PureComponent<Props, State> {
+             }
+           ).blitnoiSessionProtocol === true
+         if (!this.connectionManager?.session)
+-          this.sessionProtocolEnabled =
+-            enabled &&
+-            new URLSearchParams(window.location.search).get(
+-              "blitnoi_protocol"
+-            ) !== "legacy"
++          this.sessionProtocolEnabled = enabled
+         else if (!enabled) {
+           this.connectionManager.disconnect()
+           this.showError("Session protocol disabled", {

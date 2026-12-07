@@ -1,0 +1,24 @@
+// Blitnoï's fields of Streamlit's `Block` (streamlit/proto/Block.proto), a
+// Tier 3 extension (docs/specs/extensions_policy.md, §5). build.rs adds them
+// to the generated `Block`, whose encoding then ends with them; the vendored
+// file stays as it is. Field numbers are recorded in FIELDS.md.
+
+syntax = "proto3";
+
+package blitnoi;
+
+message Block {
+  // On a form's block: a number that, when it changes, has the patched
+  // frontend clear the form as `clear_on_submit` does at submission
+  // (docs/specs/speci_issue_7165.md, FR-17). The server sends it once a
+  // submission of a form with rules is accepted, and the block it comes
+  // with has `clear_on_submit` off, so that a refused one keeps what was
+  // typed. Unset, nothing changes.
+  optional uint32 blitnoi_form_clear = 1004;
+
+  // On a form's block: a number that, when it changes, has the patched
+  // frontend move focus to the first field in error in the form
+  // (docs/specs/speci_issue_7165.md, option B). The server sends it at the
+  // end of the run of a refused submission. Unset, nothing changes.
+  optional uint32 blitnoi_form_focus = 1007;
+}

@@ -1,0 +1,284 @@
+--- a/proto/streamlit/proto/Alert.proto
++++ b/proto/streamlit/proto/Alert.proto
+@@ -22,6 +22,8 @@
+ // relatively stable. While it isn't entirely set in stone, changing it
+ // may require a good amount of effort so should be avoided if possible.
+ message Alert {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional string blitnoi_describes = 1008;
+   // Content to display.
+   string body = 1;
+   Format format = 2;
+--- a/proto/streamlit/proto/AudioInput.proto
++++ b/proto/streamlit/proto/AudioInput.proto
+@@ -19,6 +19,9 @@
+ import "streamlit/proto/LabelVisibility.proto";
+ 
+ message AudioInput {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional string blitnoi_validation_error = 1005;
++  optional string blitnoi_required = 1006;
+   string id = 1;
+   string label = 2;
+   string help = 3;
+--- a/proto/streamlit/proto/BackMsg.proto
++++ b/proto/streamlit/proto/BackMsg.proto
+@@ -22,6 +22,8 @@
+ 
+ // A message from the browser to the server.
+ message BackMsg {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional string blitnoi_client_storage = 1003;
+   oneof type {
+     // Requests that the app's cached data and resources be cleared
+     bool clear_cache = 5;
+--- a/proto/streamlit/proto/Block.proto
++++ b/proto/streamlit/proto/Block.proto
+@@ -21,6 +21,9 @@
+ import "streamlit/proto/WidthConfig.proto";
+ 
+ message Block {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional uint32 blitnoi_form_clear = 1004;
++  optional uint32 blitnoi_form_focus = 1007;
+   oneof type {
+     Vertical vertical = 1;
+     Horizontal horizontal = 2;
+--- a/proto/streamlit/proto/Button.proto
++++ b/proto/streamlit/proto/Button.proto
+@@ -19,6 +19,8 @@
+ import "streamlit/proto/ButtonLikeIconPosition.proto";
+ 
+ message Button {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional bool blitnoi_skip_validation = 1012;
+   string id = 1;
+   string label = 2;
+   bool default = 3;
+--- a/proto/streamlit/proto/ButtonGroup.proto
++++ b/proto/streamlit/proto/ButtonGroup.proto
+@@ -19,6 +19,8 @@
+ import "streamlit/proto/LabelVisibility.proto";
+ 
+ message ButtonGroup {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional string blitnoi_validation_error = 1005;
+   enum ClickMode {
+     SINGLE_SELECT = 0;
+     MULTI_SELECT = 1;
+--- a/proto/streamlit/proto/CameraInput.proto
++++ b/proto/streamlit/proto/CameraInput.proto
+@@ -19,6 +19,9 @@
+ import "streamlit/proto/LabelVisibility.proto";
+ 
+ message CameraInput {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional string blitnoi_validation_error = 1005;
++  optional string blitnoi_required = 1006;
+   string id = 1;
+   string label = 2;
+   string help = 3;
+--- a/proto/streamlit/proto/Checkbox.proto
++++ b/proto/streamlit/proto/Checkbox.proto
+@@ -19,6 +19,9 @@
+ import "streamlit/proto/LabelVisibility.proto";
+ 
+ message Checkbox {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional string blitnoi_validation_error = 1005;
++  optional string blitnoi_required = 1006;
+   enum StyleType {
+     DEFAULT = 0;
+     TOGGLE = 1;
+--- a/proto/streamlit/proto/ColorPicker.proto
++++ b/proto/streamlit/proto/ColorPicker.proto
+@@ -19,6 +19,8 @@
+ import "streamlit/proto/LabelVisibility.proto";
+ 
+ message ColorPicker {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional string blitnoi_validation_error = 1005;
+   string id = 1;
+   string label = 2;
+   string default = 3;
+--- a/proto/streamlit/proto/Dataframe.proto
++++ b/proto/streamlit/proto/Dataframe.proto
+@@ -20,6 +20,8 @@
+ 
+ // Proto message for st.dataframe and st.data_editor elements.
+ message Dataframe {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional string blitnoi_sparsify = 1001;
+   // The Arrow data to display
+   ArrowData arrow_data = 1;
+ 
+--- a/proto/streamlit/proto/DateInput.proto
++++ b/proto/streamlit/proto/DateInput.proto
+@@ -19,6 +19,8 @@
+ import "streamlit/proto/LabelVisibility.proto";
+ 
+ message DateInput {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional string blitnoi_validation_error = 1005;
+   string id = 1;
+   string label = 2;
+   repeated string default = 3;
+--- a/proto/streamlit/proto/DateTimeInput.proto
++++ b/proto/streamlit/proto/DateTimeInput.proto
+@@ -19,6 +19,8 @@
+ import "streamlit/proto/LabelVisibility.proto";
+ 
+ message DateTimeInput {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional string blitnoi_validation_error = 1005;
+   string id = 1;
+   string label = 2;
+   repeated string default = 3;
+--- a/proto/streamlit/proto/Element.proto
++++ b/proto/streamlit/proto/Element.proto
+@@ -78,6 +78,8 @@
+ 
+ // An element which can be displayed on the screen.
+ message Element {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional bool blitnoi_focus = 1010;
+   // Layout configuration for elements
+   optional streamlit.HeightConfig height_config = 57;
+   optional streamlit.WidthConfig width_config = 58;
+--- a/proto/streamlit/proto/Feedback.proto
++++ b/proto/streamlit/proto/Feedback.proto
+@@ -17,6 +17,9 @@
+ syntax = "proto3";
+ 
+ message Feedback {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional string blitnoi_validation_error = 1005;
++  optional string blitnoi_required = 1006;
+   enum FeedbackType {
+     THUMBS = 0;
+     FACES = 1;
+--- a/proto/streamlit/proto/FileUploader.proto
++++ b/proto/streamlit/proto/FileUploader.proto
+@@ -20,6 +20,9 @@
+ 
+ // file_uploader widget
+ message FileUploader {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional string blitnoi_validation_error = 1005;
++  optional string blitnoi_required = 1006;
+   // The widget id
+   string id = 1;
+ 
+--- a/proto/streamlit/proto/ForwardMsg.proto
++++ b/proto/streamlit/proto/ForwardMsg.proto
+@@ -35,6 +35,9 @@
+ 
+ // A message sent from Proxy to the browser
+ message ForwardMsg {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional string blitnoi_texts = 1002;
++  optional string blitnoi_client_storage = 1003;
+   // A hash that uniquely identifies this ForwardMsg, for caching.
+   string hash = 1;
+ 
+--- a/proto/streamlit/proto/MultiSelect.proto
++++ b/proto/streamlit/proto/MultiSelect.proto
+@@ -20,6 +20,9 @@
+ import "streamlit/proto/SelectWidgetFilterMode.proto";
+ 
+ message MultiSelect {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional string blitnoi_validation_error = 1005;
++  optional string blitnoi_required = 1006;
+   string id = 1;
+   string label = 2;
+   repeated int32 default = 3;
+--- a/proto/streamlit/proto/NewSession.proto
++++ b/proto/streamlit/proto/NewSession.proto
+@@ -296,6 +296,8 @@
+ // will be outdated. Those clients need to be able to read the
+ // `streamlit_version` property so they can auto-update to the new version.
+ message EnvironmentInfo {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional string blitnoi_version = 1009;
+   string streamlit_version = 1;
+   string python_version = 2;
+ 
+--- a/proto/streamlit/proto/NumberInput.proto
++++ b/proto/streamlit/proto/NumberInput.proto
+@@ -19,6 +19,8 @@
+ import "streamlit/proto/LabelVisibility.proto";
+ 
+ message NumberInput {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional string blitnoi_validation_error = 1005;
+   enum DataType {
+     // Does the input operate on ints or floats? This doesn't change how the
+     // data is stored, but the frontend needs to know for input parsing.
+--- a/proto/streamlit/proto/Radio.proto
++++ b/proto/streamlit/proto/Radio.proto
+@@ -19,6 +19,9 @@
+ import "streamlit/proto/LabelVisibility.proto";
+ 
+ message Radio {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional string blitnoi_validation_error = 1005;
++  optional string blitnoi_required = 1006;
+   string id = 1;
+   string label = 2;
+   optional int32 default = 3;
+--- a/proto/streamlit/proto/Selectbox.proto
++++ b/proto/streamlit/proto/Selectbox.proto
+@@ -20,6 +20,8 @@
+ import "streamlit/proto/SelectWidgetFilterMode.proto";
+ 
+ message Selectbox {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional string blitnoi_validation_error = 1005;
+   string id = 1;
+   string label = 2;
+   optional int32 default = 3;
+--- a/proto/streamlit/proto/Slider.proto
++++ b/proto/streamlit/proto/Slider.proto
+@@ -19,6 +19,8 @@
+ import "streamlit/proto/LabelVisibility.proto";
+ 
+ message Slider {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional string blitnoi_validation_error = 1005;
+   enum DataType {
+     // What numeric type are we working with? This doesn't change how the
+     // data is stored, but the frontend needs to know for input parsing.
+--- a/proto/streamlit/proto/TextArea.proto
++++ b/proto/streamlit/proto/TextArea.proto
+@@ -19,6 +19,8 @@
+ import "streamlit/proto/LabelVisibility.proto";
+ 
+ message TextArea {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional string blitnoi_validation_error = 1005;
+   string id = 1;
+   string label = 2;
+   optional string default = 3;
+--- a/proto/streamlit/proto/TextInput.proto
++++ b/proto/streamlit/proto/TextInput.proto
+@@ -19,6 +19,8 @@
+ import "streamlit/proto/LabelVisibility.proto";
+ 
+ message TextInput {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional string blitnoi_validation_error = 1005;
+   enum Type {
+     // A normal text input. Renders a native <input type="text">.
+     DEFAULT = 0;
+--- a/proto/streamlit/proto/TimeInput.proto
++++ b/proto/streamlit/proto/TimeInput.proto
+@@ -19,6 +19,8 @@
+ import "streamlit/proto/LabelVisibility.proto";
+ 
+ message TimeInput {
++  // Modified by Blitnoi: registered Tier 3 extension fields.
++  optional string blitnoi_validation_error = 1005;
+   string id = 1;
+   string label = 2;
+   optional string default = 3;

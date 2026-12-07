@@ -1,0 +1,623 @@
+--- a/frontend/lib/src/components/elements/PlotlyChart/PlotlyChart.tsx
++++ b/frontend/lib/src/components/elements/PlotlyChart/PlotlyChart.tsx
+@@ -1,4 +1,3 @@
+-import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -28,6 +27,7 @@ import {
+ 
+ import type * as Plotly from "plotly.js"
+ 
++import { translate } from "@streamlit/connection"
+ import {
+   PlotlyChart as PlotlyChartProto,
+   type streamlit,
+--- a/frontend/lib/src/components/widgets/AudioInput/AudioInput.tsx
++++ b/frontend/lib/src/components/widgets/AudioInput/AudioInput.tsx
+@@ -1,4 +1,3 @@
+-import { rules } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -42,6 +41,7 @@ import useDownloadUrl from "~lib/hooks/useDownloadUrl"
+ import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
+ import useWidgetManagerElementState from "~lib/hooks/useWidgetManagerElementState"
+ import { convertRemToPx } from "~lib/theme/utils"
++import { rules } from "~lib/util/BlitnoiRules"
+ import { plainTextWithBlockGaps } from "~lib/util/plainText"
+ import { uploadFiles } from "~lib/util/uploadFiles"
+ import {
+--- a/frontend/lib/src/components/widgets/ButtonGroup/ButtonGroup.tsx
++++ b/frontend/lib/src/components/widgets/ButtonGroup/ButtonGroup.tsx
+@@ -1,4 +1,3 @@
+-import { rules } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -50,6 +49,7 @@ import {
+   type ValueWithSource,
+ } from "~lib/hooks/useBasicWidgetState"
+ import { useHorizontalScrollOverflow } from "~lib/hooks/useHorizontalScrollOverflow"
++import { rules } from "~lib/util/BlitnoiRules"
+ import { labelVisibilityProtoValueToEnum } from "~lib/util/utils"
+ import type { WidgetStateManager } from "~lib/WidgetStateManager"
+ 
+--- a/frontend/lib/src/components/widgets/CameraInput/CameraInput.tsx
++++ b/frontend/lib/src/components/widgets/CameraInput/CameraInput.tsx
+@@ -1,5 +1,3 @@
+-import { translate } from "@streamlit/connection"
+-import { rules } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -32,6 +30,7 @@ import { isEqual } from "lodash-es"
+ import { getLogger } from "loglevel"
+ import { flushSync } from "react-dom"
+ 
++import { translate } from "@streamlit/connection"
+ import {
+   type CameraInput as CameraInputProto,
+   FileUploaderState as FileUploaderStateProto,
+@@ -52,6 +51,7 @@ import { useFormClearHelper } from "~lib/components/widgets/Form/FormClearHelper
+ import type { FileUploadClient } from "~lib/FileUploadClient"
+ import { useCalculatedDimensions } from "~lib/hooks/useCalculatedDimensions"
+ import useTimeout from "~lib/hooks/useTimeout"
++import { rules } from "~lib/util/BlitnoiRules"
+ import { formatRejectionMessage } from "~lib/util/ErrorHandling"
+ import {
+   isNullOrUndefined,
+--- a/frontend/lib/src/components/widgets/CameraInput/SwitchFacingModeButton.tsx
++++ b/frontend/lib/src/components/widgets/CameraInput/SwitchFacingModeButton.tsx
+@@ -1,4 +1,3 @@
+-import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -19,6 +18,8 @@ import { memo, type ReactElement } from "react"
+ 
+ import { SwitchCamera } from "@emotion-icons/material-rounded"
+ 
++import { translate } from "@streamlit/connection"
++
+ import BaseButton, {
+   BaseButtonKind,
+ } from "~lib/components/shared/BaseButton/BaseButton"
+--- a/frontend/lib/src/components/widgets/CameraInput/WebcamComponent.tsx
++++ b/frontend/lib/src/components/widgets/CameraInput/WebcamComponent.tsx
+@@ -1,4 +1,3 @@
+-import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -28,6 +27,8 @@ import {
+ import { Video } from "@emotion-icons/open-iconic"
+ import Webcam from "react-webcam"
+ 
++import { translate } from "@streamlit/connection"
++
+ import Icon from "~lib/components/shared/Icon/Icon"
+ import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
+ import themeColors from "~lib/theme/emotionBaseTheme/themeColors"
+--- a/frontend/lib/src/components/widgets/ChatInput/fileUpload/ChatFileUploadButton.tsx
++++ b/frontend/lib/src/components/widgets/ChatInput/fileUpload/ChatFileUploadButton.tsx
+@@ -1,4 +1,3 @@
+-import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -20,6 +19,8 @@ import { memo } from "react"
+ import { Add } from "@emotion-icons/material-rounded"
+ import { type Accept, type FileRejection, useDropzone } from "react-dropzone"
+ 
++import { translate } from "@streamlit/connection"
++
+ import Icon from "~lib/components/shared/Icon/Icon"
+ import Tooltip, { Placement } from "~lib/components/shared/Tooltip/Tooltip"
+ import { StyledSendIconButton } from "~lib/components/widgets/ChatInput/styled-components"
+--- a/frontend/lib/src/components/widgets/ChatInput/fileUpload/createDropHandler.ts
++++ b/frontend/lib/src/components/widgets/ChatInput/fileUpload/createDropHandler.ts
+@@ -1,4 +1,3 @@
+-import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -18,6 +17,7 @@ import { translate } from "@streamlit/connection"
+ import { zip } from "lodash-es"
+ import { ErrorCode as FileErrorCode } from "react-dropzone"
+ 
++import { translate } from "@streamlit/connection"
+ import type {
+   ChatInput as ChatInputProto,
+   FileURLs as FileURLsProto,
+--- a/frontend/lib/src/components/widgets/ChatInput/fileUpload/fileUploadUtils.ts
++++ b/frontend/lib/src/components/widgets/ChatInput/fileUpload/fileUploadUtils.ts
+@@ -1,4 +1,3 @@
+-import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -17,6 +16,8 @@ import { translate } from "@streamlit/connection"
+ 
+ import type { CSSProperties } from "react"
+ 
++import { translate } from "@streamlit/connection"
++
+ import { assertNever } from "~lib/util/assertNever"
+ import { isFileTypeAllowed } from "~lib/util/FileHelper"
+ import { AcceptFileValue } from "~lib/util/utils"
+--- a/frontend/lib/src/components/widgets/Checkbox/Checkbox.tsx
++++ b/frontend/lib/src/components/widgets/Checkbox/Checkbox.tsx
+@@ -1,4 +1,3 @@
+-import { rules } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -29,6 +28,7 @@ import {
+   type ValueWithSource,
+ } from "~lib/hooks/useBasicWidgetState"
+ import { useLabelTitleTooltip } from "~lib/hooks/useLabelTitleTooltip"
++import { rules } from "~lib/util/BlitnoiRules"
+ import { labelVisibilityProtoValueToEnum } from "~lib/util/utils"
+ import type { WidgetStateManager } from "~lib/WidgetStateManager"
+ 
+--- a/frontend/lib/src/components/widgets/DataFrame/DataFrame.tsx
++++ b/frontend/lib/src/components/widgets/DataFrame/DataFrame.tsx
+@@ -1,4 +1,3 @@
+-import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -48,6 +47,7 @@ import {
+ import { Resizable } from "re-resizable"
+ import { createPortal, flushSync } from "react-dom"
+ 
++import { translate } from "@streamlit/connection"
+ import {
+   Dataframe as DataframeProto,
+   type streamlit,
+--- a/frontend/lib/src/components/widgets/DataFrame/hooks/useDataLoader.ts
++++ b/frontend/lib/src/components/widgets/DataFrame/hooks/useDataLoader.ts
+@@ -113,12 +113,13 @@ function useDataLoader(
+         )
+         const tooltipColumn = column.blitnoiTooltip
+         if (
++          tooltipColumn !== undefined &&
+           Number.isInteger(tooltipColumn) &&
+-          tooltipColumn! >= 0 &&
++          tooltipColumn >= 0 &&
+           !("isError" in cell && cell.isError)
+         ) {
+-          const value = data.getCell(originalRow, tooltipColumn!).content
+-          if (value != null && String(value) !== "")
++          const value = data.getCell(originalRow, tooltipColumn).content
++          if (notNullOrUndefined(value) && String(value) !== "")
+             cell = { ...cell, tooltip: String(value) }
+         }
+         return cell
+--- a/frontend/lib/src/components/widgets/DataFrame/hooks/useLazyDataLoader.test.ts
++++ b/frontend/lib/src/components/widgets/DataFrame/hooks/useLazyDataLoader.test.ts
+@@ -20,8 +20,8 @@ import { Field, Utf8 } from "apache-arrow"
+ import { describe, expect, it, vi } from "vitest"
+ 
+ import {
+-  SortState,
+   type DataframeChunkResponsePayload,
++  SortState,
+ } from "@streamlit/protobuf"
+ 
+ import type { BackendOperationClient } from "~lib/BackendOperationClient"
+--- a/frontend/lib/src/components/widgets/DataFrame/hooks/useLazyDataLoader.ts
++++ b/frontend/lib/src/components/widgets/DataFrame/hooks/useLazyDataLoader.ts
+@@ -171,6 +171,7 @@ function useLazyDataLoader({
+           }
+         : undefined
+ 
++      // oxlint-disable-next-line promise/catch-or-return -- The chain catches its errors; `finally` only wakes the queue after them.
+       backendOperationClient
+         .requestDataframeChunk({
+           sourceId,
+@@ -220,6 +221,7 @@ function useLazyDataLoader({
+   // request for every chunk the user scrolls past.
+   const pendingRef = useMemo(
+     () => ({ current: new Set<number>() }),
++    // eslint-disable-next-line react-hooks/exhaustive-deps -- A new pending set for each controller.
+     [controller]
+   )
+   const { debouncedCallback: flushPendingRequests } = useDebouncedCallback(
+@@ -245,6 +247,7 @@ function useLazyDataLoader({
+   // source, page size, or sort changes, so stale indices can't spill into the
+   // new request cycle (they would target a different cache/sort).
+   useEffect(() => {
++    // eslint-disable-next-line react-hooks/immutability -- The controller is the request cycle's mutable state, shared with its callbacks.
+     controller.active = true
+     controller.wake = flushPendingRequests
+     return (): void => {
+@@ -344,10 +347,11 @@ function useLazyDataLoader({
+       // appending forever during a scrollbar drag. Missing visible chunks that
+       // do not fit within the concurrency limit are scheduled again when a
+       // completed request repaints the grid.
++      // eslint-disable-next-line react-hooks/immutability -- The pending set belongs to the controller's request cycle.
+       pendingRef.current = latestVisibleRange
+       flushPendingRequests()
+     },
+-    [controller, numRows, flushPendingRequests]
++    [controller, numRows, pendingRef, flushPendingRequests]
+   )
+ 
+   return useMemo(
+--- a/frontend/lib/src/components/widgets/DataFrame/menus/ColumnVisibilityMenu.tsx
++++ b/frontend/lib/src/components/widgets/DataFrame/menus/ColumnVisibilityMenu.tsx
+@@ -1,4 +1,3 @@
+-import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -19,6 +18,8 @@ import { memo, type ReactElement, useEffect, useRef } from "react"
+ 
+ import { FloatingFocusManager } from "@floating-ui/react"
+ 
++import { translate } from "@streamlit/connection"
++
+ import type { BaseColumn } from "~lib/components/widgets/DataFrame/columns"
+ import { DataFrameOverlayPortal } from "~lib/components/widgets/DataFrame/DataFrameOverlayPortal"
+ import { useFloatingOverlay } from "~lib/hooks/useFloatingOverlay"
+--- a/frontend/lib/src/components/widgets/DateInput/RangeDateInput.tsx
++++ b/frontend/lib/src/components/widgets/DateInput/RangeDateInput.tsx
+@@ -1,5 +1,3 @@
+-import { translate } from "@streamlit/connection"
+-import { rules, type RulesElement } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -49,6 +47,8 @@ import {
+   RangeCalendarStateContext,
+ } from "react-aria-components"
+ 
++import { translate } from "@streamlit/connection"
++
+ import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
+ import Icon from "~lib/components/shared/Icon/Icon"
+ import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
+@@ -60,6 +60,7 @@ import {
+ } from "~lib/hooks/useFloatingOverlay"
+ import { useOverlayDismissal } from "~lib/hooks/useOverlayDismissal"
+ import { convertRemToPx } from "~lib/theme/utils"
++import { rules, type RulesElement } from "~lib/util/BlitnoiRules"
+ 
+ import {
+   CalendarPopoverHeader,
+--- a/frontend/lib/src/components/widgets/DateInput/SingleDateInput.tsx
++++ b/frontend/lib/src/components/widgets/DateInput/SingleDateInput.tsx
+@@ -1,5 +1,3 @@
+-import { translate } from "@streamlit/connection"
+-import { rules, type RulesElement } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -42,6 +40,8 @@ import {
+   I18nProvider,
+ } from "react-aria-components"
+ 
++import { translate } from "@streamlit/connection"
++
+ import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
+ import Icon from "~lib/components/shared/Icon/Icon"
+ import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
+@@ -53,6 +53,7 @@ import {
+ } from "~lib/hooks/useFloatingOverlay"
+ import { useOverlayDismissal } from "~lib/hooks/useOverlayDismissal"
+ import { convertRemToPx } from "~lib/theme/utils"
++import { rules, type RulesElement } from "~lib/util/BlitnoiRules"
+ import { isNullOrUndefined } from "~lib/util/utils"
+ 
+ import {
+--- a/frontend/lib/src/components/widgets/DateInput/dateInputUtils.ts
++++ b/frontend/lib/src/components/widgets/DateInput/dateInputUtils.ts
+@@ -1,4 +1,3 @@
+-import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -23,6 +22,7 @@ import {
+ } from "@internationalized/date"
+ import type { DateSegment as IDateSegment } from "react-stately"
+ 
++import { translate } from "@streamlit/connection"
+ import type { DateInput as DateInputProto } from "@streamlit/protobuf"
+ 
+ /**
+--- a/frontend/lib/src/components/widgets/DateTimeInput/SingleDateTimeInput.tsx
++++ b/frontend/lib/src/components/widgets/DateTimeInput/SingleDateTimeInput.tsx
+@@ -1,5 +1,3 @@
+-import { translate } from "@streamlit/connection"
+-import { rules, type RulesElement } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -43,6 +41,8 @@ import {
+   type TimeValue,
+ } from "react-aria-components"
+ 
++import { translate } from "@streamlit/connection"
++
+ import { FLOATING_OVERLAY_PORTAL_ID } from "~lib/components/core/Portal/constants"
+ import Icon from "~lib/components/shared/Icon/Icon"
+ import StreamlitMarkdown from "~lib/components/shared/StreamlitMarkdown/StreamlitMarkdown"
+@@ -66,6 +66,7 @@ import {
+ } from "~lib/hooks/useFloatingOverlay"
+ import { useOverlayDismissal } from "~lib/hooks/useOverlayDismissal"
+ import { convertRemToPx } from "~lib/theme/utils"
++import { rules, type RulesElement } from "~lib/util/BlitnoiRules"
+ import { isNullOrUndefined } from "~lib/util/utils"
+ 
+ import {
+--- a/frontend/lib/src/components/widgets/Feedback/Feedback.tsx
++++ b/frontend/lib/src/components/widgets/Feedback/Feedback.tsx
+@@ -1,4 +1,3 @@
+-import { rules } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -26,6 +25,7 @@ import {
+   useBasicWidgetState,
+   type ValueWithSource,
+ } from "~lib/hooks/useBasicWidgetState"
++import { rules } from "~lib/util/BlitnoiRules"
+ import type { WidgetStateManager } from "~lib/WidgetStateManager"
+ 
+ import {
+--- a/frontend/lib/src/components/widgets/FileUploader/FileDropzone.tsx
++++ b/frontend/lib/src/components/widgets/FileUploader/FileDropzone.tsx
+@@ -1,5 +1,3 @@
+-import { translate } from "@streamlit/connection"
+-import { rules, type RulesElement } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -23,11 +21,14 @@ import Dropzone, {
+   type FileRejection,
+ } from "react-dropzone"
+ 
++import { translate } from "@streamlit/connection"
++
+ import BaseButton, {
+   BaseButtonKind,
+   BaseButtonSize,
+ } from "~lib/components/shared/BaseButton/BaseButton"
+ import { DynamicButtonLabel } from "~lib/components/shared/BaseButton/DynamicButtonLabel"
++import { rules, type RulesElement } from "~lib/util/BlitnoiRules"
+ 
+ import FileDropzoneInstructions from "./FileDropzoneInstructions"
+ import {
+--- a/frontend/lib/src/components/widgets/FileUploader/FileDropzoneInstructions.tsx
++++ b/frontend/lib/src/components/widgets/FileUploader/FileDropzoneInstructions.tsx
+@@ -1,4 +1,3 @@
+-import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -17,6 +16,8 @@ import { translate } from "@streamlit/connection"
+ 
+ import { memo } from "react"
+ 
++import { translate } from "@streamlit/connection"
++
+ import {
+   FileSize,
+   formatTypesForDisplay,
+--- a/frontend/lib/src/components/widgets/FileUploader/FileUploader.tsx
++++ b/frontend/lib/src/components/widgets/FileUploader/FileUploader.tsx
+@@ -1,4 +1,3 @@
+-import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -20,6 +19,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
+ import { isEqual, zip } from "lodash-es"
+ import { flushSync } from "react-dom"
+ 
++import { translate } from "@streamlit/connection"
+ import {
+   type FileUploader as FileUploaderProto,
+   FileUploaderState as FileUploaderStateProto,
+--- a/frontend/lib/src/components/widgets/Form/Form.tsx
++++ b/frontend/lib/src/components/widgets/Form/Form.tsx
+@@ -1,4 +1,3 @@
+-import { focusFirst } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -23,6 +22,7 @@ import {
+   useRef,
+ } from "react"
+ 
++import { focusFirst } from "~lib/util/BlitnoiRules"
+ import type { WidgetStateManager } from "~lib/WidgetStateManager"
+ 
+ import { StyledForm } from "./styled-components"
+@@ -61,28 +61,28 @@ function Form(props: Props): ReactElement {
+     widgetMgr.setFormSubmitBehaviors(formId, clearOnSubmit, enterToSubmit)
+   }, [widgetMgr, formId, clearOnSubmit, enterToSubmit])
+ 
+-  const cleared = useRef(props.blitnoiFormClear)
+-  const focused = useRef(props.blitnoiFormFocus)
+-  const container = useRef<HTMLDivElement>(null)
++  const clearedRef = useRef(props.blitnoiFormClear)
++  const focusedRef = useRef(props.blitnoiFormFocus)
++  const containerRef = useRef<HTMLDivElement>(null)
+   useEffect(() => {
+     const next = props.blitnoiFormClear
+-    if (next && next !== cleared.current) widgetMgr.clearForm(formId)
+-    cleared.current = next
++    if (next && next !== clearedRef.current) widgetMgr.clearForm(formId)
++    clearedRef.current = next
+   }, [widgetMgr, formId, props.blitnoiFormClear])
+   useEffect(() => {
+     const next = props.blitnoiFormFocus
+-    const changed = next && next !== focused.current
+-    focused.current = next
++    const changed = next && next !== focusedRef.current
++    focusedRef.current = next
+     if (!changed) return
+     const frame = requestAnimationFrame(() => {
+-      if (container.current) focusFirst(container.current, true)
++      if (containerRef.current) focusFirst(containerRef.current, true)
+     })
+     return () => cancelAnimationFrame(frame)
+   }, [props.blitnoiFormFocus])
+ 
+   return (
+     <StyledForm
+-      ref={container}
++      ref={containerRef}
+       data-blitnoi-form={props.blitnoiFormFocus ? formId : undefined}
+       className="stForm"
+       data-testid="stForm"
+--- a/frontend/lib/src/components/widgets/Multiselect/Multiselect.tsx
++++ b/frontend/lib/src/components/widgets/Multiselect/Multiselect.tsx
+@@ -1,5 +1,3 @@
+-import { translate } from "@streamlit/connection"
+-import { rules } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -40,6 +38,7 @@ import {
+   Virtualizer,
+ } from "react-aria-components"
+ 
++import { translate } from "@streamlit/connection"
+ import {
+   type MultiSelect as MultiSelectProto,
+   streamlit,
+@@ -74,6 +73,7 @@ import {
+ } from "~lib/hooks/useMultiselectFiltering"
+ import { useScrollbarGutterSize } from "~lib/hooks/useScrollbarGutterSize"
+ import { convertRemToPx } from "~lib/theme/utils"
++import { rules } from "~lib/util/BlitnoiRules"
+ import { isMobile } from "~lib/util/isMobile"
+ import {
+   getSelectPlaceholder,
+--- a/frontend/lib/src/components/widgets/NumberInput/NumberInput.tsx
++++ b/frontend/lib/src/components/widgets/NumberInput/NumberInput.tsx
+@@ -1,5 +1,3 @@
+-import { translate } from "@streamlit/connection"
+-import { rules } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -32,6 +30,7 @@ import { Cancel } from "@emotion-icons/material-rounded"
+ import { Minus, Plus } from "@emotion-icons/open-iconic"
+ import { TextField } from "react-aria-components"
+ 
++import { translate } from "@streamlit/connection"
+ import { NumberInput as NumberInputProto } from "@streamlit/protobuf"
+ import { isNullOrEmptyString } from "@streamlit/utils"
+ 
+@@ -50,6 +49,7 @@ import { useBasicWidgetState } from "~lib/hooks/useBasicWidgetState"
+ import { useCalculatedDimensions } from "~lib/hooks/useCalculatedDimensions"
+ import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
+ import { convertRemToPx } from "~lib/theme/utils"
++import { rules } from "~lib/util/BlitnoiRules"
+ import {
+   isInForm,
+   isNullOrUndefined,
+--- a/frontend/lib/src/components/widgets/Pagination/Pagination.tsx
++++ b/frontend/lib/src/components/widgets/Pagination/Pagination.tsx
+@@ -1,4 +1,3 @@
+-import { translate } from "@streamlit/connection"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -17,6 +16,7 @@ import { translate } from "@streamlit/connection"
+ 
+ import { memo, type ReactElement, useCallback, useMemo } from "react"
+ 
++import { translate } from "@streamlit/connection"
+ import type {
+   Pagination as PaginationProto,
+   streamlit,
+--- a/frontend/lib/src/components/widgets/Slider/Slider.tsx
++++ b/frontend/lib/src/components/widgets/Slider/Slider.tsx
+@@ -1,4 +1,3 @@
+-import { rules } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -42,6 +41,7 @@ import {
+   arrayComparator,
+   useExecuteWhenChanged,
+ } from "~lib/hooks/useExecuteWhenChanged"
++import { rules } from "~lib/util/BlitnoiRules"
+ import { formatMoment, type MomentKind } from "~lib/util/formatMoment"
+ import { formatNumber } from "~lib/util/formatNumber"
+ import { labelVisibilityProtoValueToEnum } from "~lib/util/utils"
+@@ -541,11 +541,14 @@ function fixLabelPositions(
+   secondLabel: HTMLDivElement | null
+ ): void {
+   if (!wrapper || !first || !firstLabel) return
++  // Every measurement is read before any style is written: one layout.
++  /* eslint-disable streamlit-custom/no-force-reflow-access -- Reads batched before the writes below. */
+   const bounds = wrapper.getBoundingClientRect()
+   const a = first.getBoundingClientRect(),
+     al = firstLabel.getBoundingClientRect()
+   const b = second && secondLabel ? second.getBoundingClientRect() : null
+   const bl = b && secondLabel ? secondLabel.getBoundingClientRect() : null
++  /* eslint-enable streamlit-custom/no-force-reflow-access */
+   const clamp = (thumb: DOMRect, label: DOMRect): [string, string] => {
+     const half = thumb.width / 2,
+       center = thumb.left + half
+--- a/frontend/lib/src/components/widgets/TextArea/TextArea.tsx
++++ b/frontend/lib/src/components/widgets/TextArea/TextArea.tsx
+@@ -1,4 +1,3 @@
+-import { rules } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -51,6 +50,7 @@ import useSubmitFormViaEnterKey from "~lib/hooks/useSubmitFormViaEnterKey"
+ import { useTextInputAutoExpand } from "~lib/hooks/useTextInputAutoExpand"
+ import useUpdateUiValue from "~lib/hooks/useUpdateUiValue"
+ import { convertRemToPx } from "~lib/theme/utils"
++import { rules } from "~lib/util/BlitnoiRules"
+ import { isInForm, labelVisibilityProtoValueToEnum } from "~lib/util/utils"
+ import type { WidgetStateManager } from "~lib/WidgetStateManager"
+ 
+--- a/frontend/lib/src/components/widgets/TextInput/TextInput.tsx
++++ b/frontend/lib/src/components/widgets/TextInput/TextInput.tsx
+@@ -1,5 +1,3 @@
+-import { translate } from "@streamlit/connection"
+-import { rules } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -36,6 +34,7 @@ import { Cancel } from "@emotion-icons/material-rounded"
+ import { getLogger } from "loglevel"
+ import { TextField } from "react-aria-components"
+ 
++import { translate } from "@streamlit/connection"
+ import { TextInput as TextInputProto } from "@streamlit/protobuf"
+ import { isNullOrEmptyString } from "@streamlit/utils"
+ 
+@@ -63,6 +62,7 @@ import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
+ import useOnInputChange from "~lib/hooks/useOnInputChange"
+ import useUpdateUiValue from "~lib/hooks/useUpdateUiValue"
+ import { convertRemToPx } from "~lib/theme/utils"
++import { rules } from "~lib/util/BlitnoiRules"
+ import { isEnterKeyPressed } from "~lib/util/inputUtils"
+ import {
+   isInForm,
+--- a/frontend/lib/src/components/widgets/TimeInput/TimeInput.tsx
++++ b/frontend/lib/src/components/widgets/TimeInput/TimeInput.tsx
+@@ -1,4 +1,3 @@
+-import { rules } from "~lib/util/BlitnoiRules"
+ /**
+  * Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+  *
+@@ -57,6 +56,7 @@ import {
+ import { useCalculatedDimensions } from "~lib/hooks/useCalculatedDimensions"
+ import { useEmotionTheme } from "~lib/hooks/useEmotionTheme"
+ import { convertRemToPx } from "~lib/theme/utils"
++import { rules } from "~lib/util/BlitnoiRules"
+ import {
+   isInForm,
+   isNullOrUndefined,

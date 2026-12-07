@@ -1,0 +1,101 @@
+--- a/frontend/app/vite.config.ts
++++ b/frontend/app/vite.config.ts
+@@ -93,6 +93,55 @@
+     ]
+   : []
+ 
++interface ChunkingModule {
++  isEntry: boolean
++  importers: string[]
++  dynamicImporters: string[]
++  importedIds: string[]
++  dynamicallyImportedIds: string[]
++}
++
++interface ChunkingContext {
++  getModuleInfo(id: string): ChunkingModule | null
++}
++
++let loadedWithEntry: Set<string> | undefined
++
++/**
++ * The modules the entry imports statically, directly or not: the modules
++ * the page runs before it can load any other.
++ */
++const isLoadedWithEntry = (id: string, ctx: ChunkingContext): boolean => {
++  if (!loadedWithEntry) {
++    // Every module of the graph, from any one of them.
++    const graph = new Map<string, ChunkingModule>()
++    const pending = [id]
++    for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
++      const info = graph.has(next) ? null : ctx.getModuleInfo(next)
++      if (info) {
++        graph.set(next, info)
++        pending.push(
++          ...info.importers,
++          ...info.dynamicImporters,
++          ...info.importedIds,
++          ...info.dynamicallyImportedIds
++        )
++      }
++    }
++    const reached = new Set<string>()
++    const entries = [...graph].filter(([, info]) => info.isEntry)
++    const frontier = entries.map(([entry]) => entry)
++    for (let next = frontier.pop(); next !== undefined; next = frontier.pop()) {
++      if (!reached.has(next)) {
++        reached.add(next)
++        frontier.push(...(graph.get(next)?.importedIds ?? []))
++      }
++    }
++    loadedWithEntry = reached
++  }
++  return loadedWithEntry.has(id)
++}
++
+ // https://vitejs.dev/config/
+ export default defineConfig(({ command }) => ({
+   base: BASE,
+@@ -199,8 +248,41 @@
+     reportCompressedSize: false,
+     rolldownOptions: {
+       output: {
++        // A page loads its chunks at once; a proxy with a short queue (the
++        // Scalingo router) refuses part of a large burst, and a refused
++        // module cannot be imported again without a reload. What the entry
++        // imports statically, directly or not, stays in the entry chunk, so
++        // a page starts from two files (the entry and rolldown's runtime);
++        // the other modules are grouped by the lazy elements that load them.
++        //
++        // No group merges into a neighbor (entriesAwareMergeThreshold): a
++        // merged chunk can hold modules that import each other's chunks in a
++        // cycle. The chunk that runs first keeps `undefined` for what it
++        // reads from the other at its top level: with the entry in the
++        // cycle, react-aria's ButtonContext in the clearContexts of the
++        // selectbox and multiselect popovers, which failed to open.
++        // scripts/build-session-frontend.py refuses a bundle with a cycle.
++        codeSplitting: {
++          groups: [
++            {
++              name: (id: string, ctx: ChunkingContext) =>
++                isLoadedWithEntry(id, ctx) ? "shared~entry" : null,
++              priority: 1,
++            },
++            {
++              name: "shared",
++              entriesAware: true,
++            },
++          ],
++        },
+         // Customize the chunk file naming pattern to match static/js/[name].[hash].js
+-        chunkFileNames: `static/js/[name]${HASH}.js`,
++        // A group's chunks are named after the entries that share them
++        // ("shared~index~Metric~..."): plain names keep them to the
++        // characters the snapshot exporter and the other tools expect.
++        chunkFileNames: chunk =>
++          chunk.name.startsWith("shared~")
++            ? `static/js/shared${HASH}.js`
++            : `static/js/[name]${HASH}.js`,
+         entryFileNames: `static/js/[name]${HASH}.js`,
+         // Ensure assetFileNames is also configured if you're handling asset files
+         assetFileNames: assetInfo => {

@@ -1,0 +1,290 @@
+--- a/frontend/connection/src/SessionPayloads.ts
++++ b/frontend/connection/src/SessionPayloads.ts
+@@ -53 +53,4 @@
+-    private readonly maxJobs = 128
++    private readonly maxJobs = 128,
++    /** One payload may exceed the concurrent budget, alone, up to the
++     * server's default state budget: a page's largest element is still shown. */
++    private readonly maxPayloadBytes = 256 * 1024 * 1024
+@@ -64 +67 @@
+-      size > BigInt(this.maxBytes) ||
++      size > BigInt(this.maxPayloadBytes) ||
+@@ -151 +154 @@
+-        job.size <= this.maxBytes - this.activeBytes
++        (job.size <= this.maxBytes - this.activeBytes || this.active === 0)
+--- a/frontend/connection/src/SessionState.ts
++++ b/frontend/connection/src/SessionState.ts
+@@ -5 +5 @@
+-import { blitnoi } from "@streamlit/protobuf"
++import { blitnoi, type WidgetStates } from "@streamlit/protobuf"
+@@ -46,0 +47,3 @@
++  /** The server's retained widget state at `revision`, the base of widget
++   * patches (S-20); undefined until a snapshot or update carried it. */
++  widgets?: WidgetStates.$Properties
+@@ -66,0 +70 @@
++    let widgets = this.widgets
+@@ -185,0 +190,2 @@
++        } else if (operation.widgets) {
++          widgets = operation.widgets
+@@ -189,2 +195 @@
+-          !operation.metadata &&
+-          !operation.widgets
++          !operation.metadata
+@@ -204,0 +210 @@
++    this.widgets = widgets
+@@ -236,0 +243 @@
++    this.widgets = snapshot.widgets ?? undefined
+--- a/frontend/connection/src/SessionTransport.ts
++++ b/frontend/connection/src/SessionTransport.ts
+@@ -2 +2 @@
+-import { BackMsg, blitnoi } from "@streamlit/protobuf"
++import { BackMsg, blitnoi, ClientState, WidgetState } from "@streamlit/protobuf"
+@@ -82 +82 @@
+-    { bytes: Uint8Array; at: number }
++    { bytes: Uint8Array; at: number; full?: BackMsg.$Properties }
+@@ -89,0 +90,3 @@
++  /** The server accepts widget values as patches against the replicated
++   * widget state (S-20, R-11), negotiated in Hello/Welcome. */
++  widgetPatches = false
+@@ -230 +233,6 @@
+-          capabilities: ["byte_credit", "snapshot_staging", "http_content"],
++          capabilities: [
++            "byte_credit",
++            "snapshot_staging",
++            "http_content",
++            "widget_patch",
++          ],
+@@ -302 +310,41 @@
+-  send(message: BackMsg.$Properties): void {
++  /** The rerun's widget values as a difference from the replicated widget
++   * state at the model's revision (S-20, R-11): sent when the server
++   * negotiated patches, the base is known, and the patch is smaller than the
++   * full state. Event values are those of the rerun itself, unchanged. */
++  private patchFor(
++    rerun: ClientState.$Properties
++  ): blitnoi.session.v1.WidgetPatch.$Properties | undefined {
++    const widgets = rerun.widgetStates?.widgets
++    const base = this.state.widgets?.widgets
++    if (!this.widgetPatches || !widgets || !base || !this.state.revision.epoch)
++      return undefined
++    const encode = (widget: WidgetState.$Properties): Uint8Array =>
++      WidgetState.encode(widget).finish()
++    const prior = new Map(base.map(widget => [widget.id ?? "", encode(widget)]))
++    const changes: WidgetState.$Properties[] = []
++    const seen = new Set<string>()
++    for (const widget of widgets) {
++      const id = widget.id ?? ""
++      seen.add(id)
++      const before = prior.get(id)
++      const bytes = encode(widget)
++      if (
++        !before ||
++        before.length !== bytes.length ||
++        before.some((value, index) => value !== bytes[index])
++      )
++        changes.push(widget)
++    }
++    const removals = [...prior.keys()].filter(id => !seen.has(id))
++    const patch: blitnoi.session.v1.WidgetPatch.$Properties = {
++      base: { ...this.state.revision },
++      state: { ...rerun, widgetStates: undefined },
++      changes,
++      removals,
++    }
++    const patched = protocol.WidgetPatch.encode(patch).finish().length
++    const whole = ClientState.encode(rerun).finish().length
++    return patched < whole ? patch : undefined
++  }
++
++  send(message: BackMsg.$Properties, fullState = false): void {
+@@ -313,2 +361,8 @@
+-    if (message.rerunScript) command.rerun = message.rerunScript
+-    else if (message.stopScript !== undefined && message.stopScript !== null)
++    let full: BackMsg.$Properties | undefined
++    if (message.rerunScript) {
++      const patch = fullState ? undefined : this.patchFor(message.rerunScript)
++      if (patch) {
++        command.widgetPatch = patch
++        full = message
++      } else command.rerun = message.rerunScript
++    } else if (message.stopScript !== undefined && message.stopScript !== null)
+@@ -340 +394 @@
+-    this.commands.set(this.nextSequence++, { bytes, at: Date.now() })
++    this.commands.set(this.nextSequence++, { bytes, at: Date.now(), full })
+@@ -412,0 +467 @@
++      this.widgetPatches = welcome.capabilities.includes("widget_patch")
+@@ -557 +612 @@
+-      this.callbacks.outcome(outcome)
++      let stale: BackMsg.$Properties | undefined
+@@ -560 +615,2 @@
+-        this.commandBytes -= this.commands.get(key)?.bytes.length ?? 0
++        const entry = this.commands.get(key)
++        this.commandBytes -= entry?.bytes.length ?? 0
+@@ -561,0 +618,5 @@
++        if (
++          outcome.status === protocol.CommandOutcome.Status.REJECTED &&
++          outcome.code === "widget_base_stale"
++        )
++          stale = entry?.full
+@@ -564,0 +626,12 @@
++      // The server's widgets changed after the patch's base: the same input
++      // goes again as full state, under a new sequence (S-20). Only when it
++      // cannot does the rejection reach the app.
++      if (stale) {
++        try {
++          this.send(stale, true)
++          return
++        } catch {
++          // reported below
++        }
++      }
++      this.callbacks.outcome(outcome)
+--- a/frontend/connection/src/SessionTransport.test.ts
++++ b/frontend/connection/src/SessionTransport.test.ts
+@@ -20 +20 @@
+-function welcome(generation = 1): ArrayBuffer {
++function welcome(generation = 1, capabilities: string[] = []): ArrayBuffer {
+@@ -24,0 +25 @@
++      capabilities,
+@@ -414,0 +416,125 @@
++})
++
++describe("widget patches", () => {
++  // A page of a dozen widgets: a one-value patch is far smaller than the
++  // state, as the spec's measurement case (forty sliders) is.
++  const widgets = [
++    { id: "name", stringValue: "Alice" },
++    { id: "age", intValue: 30 },
++    { id: "city", stringValue: "Paris" },
++    ...Array.from({ length: 10 }, (_, index) => ({
++      id: `$$ID-${index}-${"x".repeat(24)}`,
++      doubleValue: index + 0.5,
++    })),
++  ]
++  async function replicated(
++    capabilities: string[]
++  ): Promise<ReturnType<typeof setup>> {
++    const result = setup()
++    await result.client.receive(welcome(1, capabilities))
++    await result.client.receive(
++      frame({
++        connectionGeneration: 1,
++        update: {
++          baseVersion: 0,
++          revision: { epoch: "epoch", version: 1 },
++          operations: [{ widgets: { widgets } }],
++        },
++      })
++    )
++    return result
++  }
++
++  it("sends only the widgets that differ from the replicated state", async () => {
++    const { client, sent } = await replicated(["widget_patch"])
++    client.send({
++      rerunScript: {
++        widgetStates: {
++          widgets: [
++            widgets[0],
++            { id: "age", intValue: 31 },
++            ...widgets.slice(3),
++            { id: "submit", triggerValue: true },
++          ],
++        },
++        pageScriptHash: "hash",
++      },
++    })
++    const command = sent.find(value => value.command)?.command
++    expect(command?.rerun).toBeFalsy()
++    expect(Number(command?.widgetPatch?.base?.version)).toBe(1)
++    expect(command?.widgetPatch?.state?.pageScriptHash).toBe("hash")
++    expect(command?.widgetPatch?.state?.widgetStates).toBeFalsy()
++    expect(command?.widgetPatch?.changes?.map(w => w.id)).toEqual([
++      "age",
++      "submit",
++    ])
++    expect(command?.widgetPatch?.removals).toEqual(["city"])
++    client.close()
++  })
++
++  it("sends the full state without the capability or when it is smaller", async () => {
++    const { client, sent } = await replicated([])
++    client.send({ rerunScript: { widgetStates: { widgets } } })
++    expect(sent.find(value => value.command)?.command?.rerun).toBeTruthy()
++    client.close()
++    const negotiated = await replicated(["widget_patch"])
++    // Everything changed: the patch would not be smaller than the state.
++    negotiated.client.send({
++      rerunScript: {
++        widgetStates: {
++          widgets: widgets.map(widget => ({ ...widget, id: `${widget.id}2` })),
++        },
++      },
++    })
++    const command = negotiated.sent.find(value => value.command)?.command
++    expect(command?.rerun).toBeTruthy()
++    expect(command?.widgetPatch).toBeFalsy()
++    negotiated.client.close()
++  })
++
++  it("resends the full state under a new sequence when the base is stale", async () => {
++    const { client, sent, callbacks } = await replicated(["widget_patch"])
++    const changed = widgets.map((widget, index) =>
++      index === 1 ? { id: "age", intValue: 31 } : widget
++    )
++    client.send({ rerunScript: { widgetStates: { widgets: changed } } })
++    await client.receive(
++      frame({
++        connectionGeneration: 1,
++        outcome: {
++          clientInstanceId: "client",
++          seq: 1,
++          deliverySeq: 1,
++          status: protocol.CommandOutcome.Status.REJECTED,
++          code: "widget_base_stale",
++        },
++      })
++    )
++    const commands = sent
++      .filter(value => value.command)
++      .map(value => value.command)
++    expect(commands).toHaveLength(2)
++    expect(commands[0]?.widgetPatch).toBeTruthy()
++    expect(Number(commands[1]?.seq)).toBe(2)
++    expect(
++      commands[1]?.rerun?.widgetStates?.widgets?.map(w => w.id)
++    ).toEqual(widgets.map(w => w.id))
++    expect(Number(commands[1]?.rerun?.widgetStates?.widgets?.[1].intValue)).toBe(31)
++    expect(callbacks.outcome).not.toHaveBeenCalled()
++    // Another rejection code reaches the app as before.
++    await client.receive(
++      frame({
++        connectionGeneration: 1,
++        outcome: {
++          clientInstanceId: "client",
++          seq: 2,
++          deliverySeq: 2,
++          status: protocol.CommandOutcome.Status.REJECTED,
++          code: "runtime_not_ready",
++        },
++      })
++    )
++    expect(callbacks.outcome).toHaveBeenCalledTimes(1)
++    client.close()
++  })
+--- a/frontend/app/src/SessionPresentation.ts
++++ b/frontend/app/src/SessionPresentation.ts
+@@ -41 +41,5 @@
+-    if (this.queue.length >= this.maxJobs || size > this.maxBytes - this.bytes)
++    // One element larger than the budget is still presented, alone.
++    if (
++      this.queue.length >= this.maxJobs ||
++      (size > this.maxBytes - this.bytes && this.bytes > 0)
++    )
+--- a/frontend/app/src/SessionView.ts
++++ b/frontend/app/src/SessionView.ts
+@@ -281 +281,3 @@
+-      if (size <= 32 * 1024 * 1024 && size > 32 * 1024 * 1024 - retainedBytes)
++      // Wait for room in the retained budget; a payload larger than the
++      // budget itself goes alone, once nothing else is retained.
++      if (size > 32 * 1024 * 1024 - retainedBytes && retainedBytes > 0)

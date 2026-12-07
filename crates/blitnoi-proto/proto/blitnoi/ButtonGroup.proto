@@ -1,0 +1,15 @@
+// Blitnoï's fields of Streamlit's `ButtonGroup` (streamlit/proto/ButtonGroup.proto), a
+// Tier 3 extension (docs/specs/extensions_policy.md, §5). build.rs adds them
+// to the generated `ButtonGroup`, whose encoding then ends with them; the vendored
+// file stays as it is. Field numbers are recorded in FIELDS.md.
+
+syntax = "proto3";
+
+package blitnoi;
+
+message ButtonGroup {
+  // The message the widget shows since its form's last submission, which
+  // the patched frontend marks it invalid for, pointing to the error alert
+  // after it (docs/specs/speci_issue_7165.md, option B). Unset when valid.
+  optional string blitnoi_validation_error = 1005;
+}

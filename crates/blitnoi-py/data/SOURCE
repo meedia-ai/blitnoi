@@ -1,0 +1,9 @@
+Emoji and Material icon names from Streamlit, one per line, sorted.
+Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026),
+licensed under the Apache License, Version 2.0.
+
+repository: https://github.com/streamlit/streamlit
+version:    1.68.0
+files:      lib/streamlit/emojis.py, lib/streamlit/material_icon_names.py
+
+Regenerate with: uv run scripts/sync-streamlit-icons.py

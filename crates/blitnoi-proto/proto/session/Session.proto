@@ -1,0 +1,342 @@
+// Blitnoi session replication protocol. Elements retain Streamlit's schema;
+// transport state, commands and acknowledgements belong to this protocol.
+syntax = "proto3";
+package blitnoi.session.v1;
+
+import "streamlit/proto/ClientState.proto";
+import "streamlit/proto/WidgetStates.proto";
+import "streamlit/proto/Common.proto";
+import "streamlit/proto/BackMsg.proto";
+
+message Revision {
+  string epoch = 1;
+  uint64 version = 2;
+}
+
+message Limits {
+  uint64 credit_bytes = 1;
+  uint64 snapshot_bytes = 2;
+  uint32 frame_bytes = 3;
+  uint32 ack_delay_ms = 4;
+  uint32 pending_commands = 5;
+  uint64 pending_command_bytes = 6;
+  uint32 max_nodes = 7;
+  uint32 max_path_depth = 8;
+  uint64 state_bytes = 9;
+  uint64 log_bytes = 10;
+  uint32 log_age_ms = 11;
+  uint32 outcome_age_ms = 12;
+  uint32 effect_age_ms = 13;
+  uint64 effect_bytes = 14;
+  uint32 pending_effects = 15;
+  uint32 inline_bytes = 16;
+  // The largest widget value a command may reference (`ValueReference`),
+  // encoded: Streamlit's `server.maxMessageSize`. Zero: values travel inline.
+  uint64 value_bytes = 17;
+}
+
+message Hello {
+  repeated uint32 versions = 1;
+  repeated string capabilities = 2;
+  string session_id = 3;
+  string tab_id = 4;
+  string client_instance_id = 5;
+  .blitnoi.session.v1.Revision applied = 6;
+  uint64 handled_effect = 7;
+  uint64 handled_outcome = 8;
+  string ticket = 9;
+  string app_build = 10;
+  .blitnoi.session.v1.Limits limits = 11;
+  // The session this tab named and could not resume, which it gave up for
+  // the one this Hello starts: the app is told its viewer's session expired
+  // (docs/specs/speci_issue_1628.md, FR-1).
+  string expired_session_id = 12;
+}
+
+message Welcome {
+  uint32 protocol_version = 1;
+  repeated string capabilities = 2;
+  string session_id = 3;
+  string client_instance_id = 4;
+  uint64 connection_generation = 5;
+  .blitnoi.session.v1.Revision current = 6;
+  uint64 accepted_seq = 7;
+  .blitnoi.session.v1.Limits limits = 8;
+  bool runtime_ready = 9;
+  bool durable_acceptance = 10;
+  string app_build = 11;
+  string ticket = 12;
+  uint64 handled_effect = 13;
+  uint64 handled_outcome = 14;
+  // Runtime recovery rotates the client incarnation. These are reconciled
+  // terminal records for the incarnation in Hello; absent records are unknown.
+  bool recovered = 15;
+  repeated .blitnoi.session.v1.CommandOutcome recovered_outcomes = 16;
+  bool runtime_rebuilding = 17;
+  // Accepted sequences whose records the server still holds for this client.
+  // An accepted command absent from it has an expired, unknown result.
+  repeated uint64 retained_seqs = 18;
+}
+
+message Ack {
+  .blitnoi.session.v1.Revision applied = 1;
+  uint64 handled_effect = 2;
+  uint64 handled_outcome = 3;
+}
+
+message Command {
+  string client_instance_id = 1;
+  uint64 seq = 2;
+  optional string client_storage = 3;
+  // Widget values sent apart, each larger than a frame: the rerun's (or the
+  // patch's) widget list leaves them out, and the server puts them back
+  // before the run. Offered and accepted through the "value_references"
+  // capability.
+  repeated .blitnoi.session.v1.ValueReference values = 4;
+  oneof request {
+    .ClientState rerun = 10;
+    bool stop = 11;
+    bool clear_cache = 12;
+    bool run_on_save = 13;
+    .FileURLsRequest file_urls = 14;
+    .BackendOperationRequest backend_operation = 15;
+    bool git_info = 16;
+    .blitnoi.session.v1.WidgetPatch widget_patch = 17;
+    // `window.streamlitDebug.disconnectWebsocket()`: the server closes the
+    // connection, in development mode and e2e tests only, as Streamlit does.
+    bool debug_disconnect = 18;
+  }
+}
+
+// A rerun whose widget values are sent as a difference from the widget state
+// the browser holds at `base` (S-20, R-11). The server reconstructs the
+// complete input from its retained state; when its widgets changed after
+// `base`, it rejects the command with `widget_base_stale` and the browser
+// sends the full state under a new sequence. Offered and accepted through
+// the "widget_patch" capability.
+message WidgetPatch {
+  .blitnoi.session.v1.Revision base = 1;
+  // The rerun request without widget_states.
+  .ClientState state = 2;
+  repeated .WidgetState changes = 3;
+  repeated string removals = 4;
+}
+
+// A widget value the browser stored on the server before the command that
+// references it: `PUT /_blitnoi/blob/<scope>/<hash>` with the session's
+// credentials, whose body is the encoded `WidgetState` of `widget_id`, of
+// BLAKE3 `hash` and `size` bytes. The value then counts once, apart from the
+// pending commands' bytes; a command whose value the server does not hold
+// is rejected with `value_unavailable`, and the browser sends it again.
+message ValueReference {
+  string widget_id = 1;
+  string hash = 2;
+  uint64 size = 3;
+  // The value is an event of this rerun (a trigger, a submission): the rerun
+  // is a barrier no later rerun supersedes (S-19). The server checks it
+  // against the value.
+  bool event = 4;
+}
+
+message CommandOutcome {
+  string client_instance_id = 1;
+  uint64 seq = 2;
+  enum Status {
+    ACCEPTED = 0;
+    COMPLETED = 1;
+    CANCELLED = 2;
+    SUPERSEDED = 3;
+    REJECTED = 4;
+    OUTCOME_UNKNOWN = 5;
+  }
+  Status status = 3;
+  string code = 4;
+  uint64 expected_seq = 5;
+  // Receipt cursor for this client incarnation. ACCEPTED and a later terminal
+  // outcome have distinct deliveries even though their command seq is equal.
+  uint64 delivery_seq = 6;
+}
+
+// A field removed from an element and fetched separately. The field path
+// contains protobuf field numbers from the Element root; empty means the
+// whole encoded content. Hashes identify bytes, never grant authorization.
+message PayloadReference {
+  repeated uint32 field_path = 1;
+  string hash = 2;
+  uint64 size = 3;
+  string url = 4;
+  string content_type = 5;
+}
+
+// The body of a payload reference, sent on the socket ahead of the update
+// that first references it on this connection, to a browser that offered
+// `pushed_content`: the browser then has it without a request, a round trip
+// later. The body's BLAKE3 is `hash`, which the browser checks; it grants
+// nothing beyond the update that follows, whose references it serves.
+message PayloadBody {
+  string hash = 1;
+  bytes data = 2;
+}
+
+message Content {
+  enum Kind {
+    ELEMENT = 0;
+    BLOCK = 1;
+  }
+  Kind kind = 1;
+  bytes data = 2;
+  string hash = 3;
+  repeated .blitnoi.session.v1.PayloadReference payloads = 4;
+}
+
+message Node {
+  uint64 key = 1;
+  repeated uint32 path = 2;
+  uint64 generation = 3;
+  .blitnoi.session.v1.Content content = 4;
+  string run_id = 5;
+  string fragment_id = 6;
+  string active_script_hash = 7;
+  bytes transients = 8;
+  string transient_run_id = 9;
+  string transient_fragment_id = 10;
+  string transient_active_script_hash = 11;
+}
+
+message Keep {
+  repeated uint64 keys = 1;
+  repeated .blitnoi.session.v1.KeyRange ranges = 2;
+  string run_id = 3;
+  string fragment_id = 4;
+  string active_script_hash = 5;
+}
+message KeyRange { uint64 first = 1; uint64 last = 2; }
+message Remove { repeated uint64 keys = 1; }
+message Relocate { uint64 key = 1; repeated uint32 path = 2; }
+message Transients {
+  uint64 key = 1;
+  repeated uint32 path = 2;
+  bytes elements = 3;
+  string run_id = 4;
+  string fragment_id = 5;
+  string active_script_hash = 6;
+}
+message RunStarted {
+  string run_id = 1;
+  string page = 2;
+  repeated string fragments = 3;
+}
+message RunFinished { int32 status = 1; string run_id = 2; }
+
+// Kind identifies the named Streamlit payload, using its existing ForwardMsg
+// field number. Data encodes that payload alone, not a ForwardMsg envelope.
+// Kind 1002 is UTF-8 built-in translations; 1003 is a browser-storage effect.
+message Metadata { uint32 kind = 1; bytes data = 2; string active_script_hash = 3; string key = 4; }
+
+message Operation {
+  oneof change {
+    .blitnoi.session.v1.Node insert = 1;
+    .blitnoi.session.v1.Node replace = 2;
+    .blitnoi.session.v1.Keep keep = 3;
+    .blitnoi.session.v1.Remove remove = 4;
+    .blitnoi.session.v1.Transients transients = 5;
+    .blitnoi.session.v1.RunStarted run_started = 6;
+    .blitnoi.session.v1.RunFinished run_finished = 7;
+    .blitnoi.session.v1.Metadata metadata = 8;
+    .WidgetStates widgets = 9;
+    .blitnoi.session.v1.Relocate relocate = 10;
+  }
+}
+message Update {
+  .blitnoi.session.v1.Revision revision = 1;
+  uint64 base_version = 2;
+  repeated .blitnoi.session.v1.Operation operations = 3;
+}
+
+message Effect {
+  uint64 seq = 1;
+  uint64 after_version = 2;
+  .blitnoi.session.v1.Operation operation = 3;
+  bool expired = 4;
+  string originating_command = 5;
+  // Stable effect identity across checkpoint recovery; the delivery cursor
+  // alone can be rewound when an older durable checkpoint is restored.
+  string source_epoch = 6;
+}
+
+// Server-only durable records; never included in an export or bootstrap page.
+message CommandRecord {
+  bytes fingerprint = 1;
+  .blitnoi.session.v1.Command command = 2;
+  .blitnoi.session.v1.CommandOutcome outcome = 3;
+  bool executing = 4;
+  uint64 updated_ms = 5;
+}
+message CommandClient {
+  string id = 1;
+  uint64 accepted = 2;
+  uint64 handled = 3;
+  repeated .blitnoi.session.v1.CommandRecord records = 4;
+  uint64 last_delivery = 5;
+}
+message EffectRecord { .blitnoi.session.v1.Effect effect = 1; uint64 expires_ms = 2; }
+message EffectJournal {
+  uint64 next_seq = 1;
+  uint64 handled = 2;
+  repeated .blitnoi.session.v1.EffectRecord records = 3;
+}
+message Checkpoint {
+  uint32 format_version = 1;
+  string app_build = 2;
+  string owner_scope = 3;
+  uint64 fencing_token = 4;
+  .blitnoi.session.v1.Snapshot snapshot = 5;
+  repeated .blitnoi.session.v1.CommandClient clients = 6;
+  .blitnoi.session.v1.EffectJournal effects = 7;
+  repeated .blitnoi.session.v1.CheckpointBlob blobs = 8;
+}
+message CheckpointBlob { string hash = 1; bytes data = 2; }
+
+message Snapshot {
+  uint32 protocol_version = 1;
+  .blitnoi.session.v1.Revision revision = 2;
+  repeated .blitnoi.session.v1.Node nodes = 3;
+  repeated .blitnoi.session.v1.Metadata metadata = 4;
+  .blitnoi.session.v1.RunStarted run = 5;
+  bool running = 6;
+  int32 last_status = 7;
+  .WidgetStates widgets = 8;
+  repeated .blitnoi.session.v1.CommandOutcome outcomes = 9;
+  repeated .blitnoi.session.v1.Effect effects = 10;
+  bool runtime_ready = 11;
+}
+message SnapshotBegin { uint64 id = 1; .blitnoi.session.v1.Revision revision = 2; uint64 size = 3; string hash = 4; }
+message SnapshotChunk { uint64 id = 1; uint64 offset = 2; bytes data = 3; bool last = 4; }
+message SnapshotAck { uint64 id = 1; uint64 staged_bytes = 2; }
+message ProtocolError { string code = 1; string message = 2; bool retryable = 3; }
+
+message ClientFrame {
+  uint64 connection_generation = 1;
+  oneof message {
+    .blitnoi.session.v1.Hello hello = 10;
+    .blitnoi.session.v1.Ack ack = 11;
+    .blitnoi.session.v1.Command command = 12;
+    bool heartbeat = 13;
+    .blitnoi.session.v1.Revision resynchronize = 14;
+    .blitnoi.session.v1.SnapshotAck snapshot_ack = 15;
+  }
+}
+message ServerFrame {
+  uint64 connection_generation = 1;
+  oneof message {
+    .blitnoi.session.v1.Welcome welcome = 10;
+    .blitnoi.session.v1.Update update = 11;
+    .blitnoi.session.v1.SnapshotBegin snapshot_begin = 12;
+    .blitnoi.session.v1.SnapshotChunk snapshot_chunk = 13;
+    .blitnoi.session.v1.CommandOutcome outcome = 14;
+    .blitnoi.session.v1.Effect effect = 15;
+    .blitnoi.session.v1.ProtocolError error = 16;
+    bool heartbeat = 17;
+    .blitnoi.session.v1.PayloadBody payload_body = 18;
+  }
+}

@@ -1,0 +1,18 @@
+// Blitnoï's fields of Streamlit's `EnvironmentInfo`
+// (streamlit/proto/NewSession.proto), a Tier 3 extension
+// (docs/specs/extensions_policy.md, §5). build.rs adds them to the generated
+// `EnvironmentInfo`; the vendored file stays as it is. Field numbers are
+// recorded in FIELDS.md.
+
+syntax = "proto3";
+
+package blitnoi;
+
+message EnvironmentInfo {
+  // The version of Blitnoï that serves the app, which the patched frontend
+  // shows where Streamlit shows its own, as the page names Blitnoï
+  // (docs/specs/extensions_policy.md, P-4). `streamlit_version` stays the
+  // version of the Streamlit whose API Blitnoï has. Unset, the frontend
+  // shows that one.
+  optional string blitnoi_version = 1009;
+}

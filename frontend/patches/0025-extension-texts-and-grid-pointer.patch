@@ -1,0 +1,280 @@
+--- a/frontend/app/src/App.tsx
++++ b/frontend/app/src/App.tsx
+@@ -72,6 +72,7 @@ import {
+   type SessionCallbacks,
+   setBuiltinTexts,
+   type StreamlitEndpoints,
++  translate,
+ } from "@streamlit/connection"
+ import {
+   AppRoot,
+@@ -3166,7 +3167,9 @@ export class App extends PureComponent<Props, State> {
+       this.uploadClient.onFileURLsResponse({
+         responseId: requestId,
+         errorMsg:
+-          "Connection lost. Please wait for the app to reconnect, then try again.",
++          translate(
++            "Connection lost. Please wait for the app to reconnect, then try again."
++          ),
+       })
+     }
+   }
+--- a/frontend/app/src/components/StatusWidget/StatusWidget.tsx
++++ b/frontend/app/src/components/StatusWidget/StatusWidget.tsx
+@@ -185,7 +185,7 @@ const StatusWidget: React.FC<StatusWidgetProps> = ({
+       <StyledAppStatus>
+         <IconRunning />
+         <PromptButton
+-          title={stopRequested ? "Stopping..." : "Stop"}
++          title={translate(stopRequested ? "Stopping..." : "Stop")}
+           disabled={stopRequested}
+           onClick={handleStopScriptClick}
+         />
+--- a/frontend/app/src/hocs/withScreencast/components/ScreencastDialog/ScreencastDialog.tsx
++++ b/frontend/app/src/hocs/withScreencast/components/ScreencastDialog/ScreencastDialog.tsx
+@@ -16,6 +16,7 @@
+ 
+ import { type ChangeEvent, useCallback, useState } from "react"
+ 
++import { translate } from "@streamlit/connection"
+ import {
+   BaseButtonKind,
+   Modal,
+@@ -62,7 +63,7 @@ const ScreencastDialog: React.FC<Props> = ({
+ 
+   return (
+     <Modal isOpen onClose={onClose}>
+-      <ModalHeader>Record a screencast</ModalHeader>
++      <ModalHeader>{translate("Record a screencast")}</ModalHeader>
+       <ModalBody>
+         <p>
+           This will record a video with the contents of your screen, so you can
+--- a/frontend/app/src/hocs/withScreencast/components/UnsupportedBrowserDialog/UnsupportedBrowserDialog.tsx
++++ b/frontend/app/src/hocs/withScreencast/components/UnsupportedBrowserDialog/UnsupportedBrowserDialog.tsx
+@@ -16,6 +16,7 @@
+ 
+ import { memo } from "react"
+ 
++import { translate } from "@streamlit/connection"
+ import { Modal, ModalBody, ModalHeader } from "@streamlit/lib"
+ 
+ import {
+@@ -32,7 +33,7 @@ interface Props {
+ const UnsupportedBrowserDialog: React.FC<Props> = ({ onClose }) => {
+   return (
+     <Modal isOpen onClose={onClose}>
+-      <ModalHeader>Record a screencast</ModalHeader>
++      <ModalHeader>{translate("Record a screencast")}</ModalHeader>
+       <ModalBody>
+         <StyledScreenCastWarningDialog data-testid="stUnsupportedBrowserDialog">
+           <StyledUnsupportedScreenCastIcon>
+--- a/frontend/lib/src/components/shared/UploadedFile/UploadedFileChip.tsx
++++ b/frontend/lib/src/components/shared/UploadedFile/UploadedFileChip.tsx
+@@ -140,8 +140,8 @@ const UploadedFileChip = ({
+   )
+ 
+   const deleteButtonAriaLabel = isUploading
+-    ? `Cancel upload of ${fileInfo.name}`
+-    : `Remove ${fileInfo.name}`
++    ? translate("Cancel upload of {name}", { name: fileInfo.name })
++    : translate("Remove {name}", { name: fileInfo.name })
+ 
+   // Keep aria-label stable (name + size) regardless of error state to avoid
+   // double-announcing errors - screen readers get error info via aria-invalid
+--- a/frontend/lib/src/components/widgets/DataFrame/DataFrame.test.tsx
++++ b/frontend/lib/src/components/widgets/DataFrame/DataFrame.test.tsx
+@@ -1082,6 +1082,23 @@ describe("DataFrame widget", () => {
+     ).toEqual([1, 0])
+   })
+ 
++  it("unchecks the last row in a click that comes right after the pointer enters the grid", () => {
++    renderRowSelectionDataFrame()
++    selectRow(1)
++    expect(selectedRows()).toEqual([1])
++
++    act(() => {
++      invokeDataEditorCallback("onMouseMove", { kind: "out-of-bounds" })
++    })
++    // The pointer enters the grid and clicks before `isFocused` renders
++    // again (docs/specs/dataframe_stale_focus.md).
++    act(() => {
++      invokeDataEditorCallback("onMouseMove", { kind: "cell" })
++      invokeDataEditorCallback("onGridSelectionChange", emptyGridSelection())
++    })
++    expect(selectedRows()).toEqual([])
++  })
++
+   it("highlights the hovered row", () => {
+     render(<DataFrame {...props} />)
+ 
+--- a/frontend/lib/src/components/widgets/DataFrame/DataFrame.tsx
++++ b/frontend/lib/src/components/widgets/DataFrame/DataFrame.tsx
+@@ -240,6 +240,10 @@ function DataFrame({
+     useContext(LibConfigContext)
+ 
+   const [isFocused, setIsFocused] = useState<boolean>(true)
++  // Whether the pointer is over the grid, as of its last move. `isFocused`
++  // follows it a render later: a click that comes right after the pointer
++  // enters the grid would find it stale (docs/specs/dataframe_stale_focus.md).
++  const isPointerOverGridRef = useRef(true)
+   const [showSearch, setShowSearch] = useState(false)
+   const [hasVerticalScroll, setHasVerticalScroll] = useState<boolean>(false)
+   const [hasHorizontalScroll, setHasHorizontalScroll] =
+@@ -1399,7 +1403,12 @@ function DataFrame({
+             // Touch devices bypass the guard entirely.
+             const hasRowOrColumnSelection =
+               newSelection.rows.length > 0 || newSelection.columns.length > 0
+-            if (isFocused || isTouchDevice || hasRowOrColumnSelection) {
++            if (
++              isFocused ||
++              isPointerOverGridRef.current ||
++              isTouchDevice ||
++              hasRowOrColumnSelection
++            ) {
+               processSelectionChange(newSelection)
+               if (tooltip !== undefined) {
+                 // Remove the tooltip on every grid selection change:
+@@ -1415,6 +1424,7 @@ function DataFrame({
+           getRowThemeOverride={getRowThemeOverride}
+           onMouseMove={(args: GridMouseEventArgs) => {
+             // Determine if the dataframe is focused or not
++            isPointerOverGridRef.current = args.kind !== "out-of-bounds"
+             if (args.kind === "out-of-bounds" && isFocused) {
+               setIsFocused(false)
+             } else if (args.kind !== "out-of-bounds" && !isFocused) {
+--- a/frontend/lib/src/components/widgets/DateInput/RangeDateInput.tsx
++++ b/frontend/lib/src/components/widgets/DateInput/RangeDateInput.tsx
+@@ -1572,8 +1572,9 @@ function RangeDateInput({
+           >
+             {isCalendarActive && (
+               <StyledVisuallyHidden id={popoverDescId}>
+-                Use arrow keys to navigate dates. Enter to select. Escape to
+-                close.
++                {translate(
++                  "Use arrow keys to navigate dates. Enter to select. Escape to close."
++                )}
+               </StyledVisuallyHidden>
+             )}
+             <I18nProvider locale={safeLocale}>
+--- a/frontend/lib/src/components/widgets/DateInput/SingleDateInput.tsx
++++ b/frontend/lib/src/components/widgets/DateInput/SingleDateInput.tsx
+@@ -892,8 +892,9 @@ function SingleDateInput({
+           >
+             {isCalendarActive && (
+               <StyledVisuallyHidden id={popoverDescId}>
+-                Use arrow keys to navigate dates. Enter to select. Escape to
+-                close.
++                {translate(
++                  "Use arrow keys to navigate dates. Enter to select. Escape to close."
++                )}
+               </StyledVisuallyHidden>
+             )}
+             {/* Calendar locale is the visitor's locale (not the field's
+--- a/frontend/lib/src/components/widgets/DateTimeInput/SingleDateTimeInput.tsx
++++ b/frontend/lib/src/components/widgets/DateTimeInput/SingleDateTimeInput.tsx
+@@ -1121,8 +1121,9 @@ function SingleDateTimeInput({
+           >
+             {isCalendarActive && (
+               <StyledVisuallyHidden id={popoverDescId}>
+-                Use arrow keys to navigate. Enter to select. Tab to switch
+-                between calendar and time. Escape to close.
++                {translate(
++                  "Use arrow keys to navigate. Enter to select. Tab to switch between calendar and time. Escape to close."
++                )}
+               </StyledVisuallyHidden>
+             )}
+             <I18nProvider locale={safeLocale}>
+--- a/frontend/lib/src/components/widgets/Multiselect/Multiselect.tsx
++++ b/frontend/lib/src/components/widgets/Multiselect/Multiselect.tsx
+@@ -939,7 +939,7 @@ const Multiselect: FC<Props> = props => {
+                       <StyledTagText title={v}>{v}</StyledTagText>
+                       {!disabled && (
+                         <StyledTagRemoveButton
+-                          aria-label={`Remove ${v}`}
++                          aria-label={translate("Remove {name}", { name: v })}
+                           tabIndex={-1}
+                           onClick={e => {
+                             e.stopPropagation()
+--- a/frontend/lib/src/hooks/useMultiselectFiltering.ts
++++ b/frontend/lib/src/hooks/useMultiselectFiltering.ts
+@@ -16,6 +16,7 @@
+ 
+ import { useMemo } from "react"
+ 
++import { translate } from "@streamlit/connection"
+ import type { streamlit } from "@streamlit/protobuf"
+ 
+ import {
+@@ -144,14 +145,16 @@ export function useMultiselectFiltering({
+       if (filterActive && inputValue.trim()) {
+         result.push({
+           id: SELECT_MATCHES_ID,
+-          label: `Select ${filteredOptions.length} matches`,
++          label: translate("Select {n} matches", {
++            n: filteredOptions.length,
++          }),
+           value: SELECT_MATCHES_ID,
+           isBulkAction: true,
+         })
+       } else {
+         result.push({
+           id: SELECT_ALL_ID,
+-          label: "Select all",
++          label: translate("Select all"),
+           value: SELECT_ALL_ID,
+           isBulkAction: true,
+         })
+--- a/frontend/lib/src/render-tree/AppRoot.ts
++++ b/frontend/lib/src/render-tree/AppRoot.ts
+@@ -14,6 +14,7 @@
+  * limitations under the License.
+  */
+ 
++import { translate } from "@streamlit/connection"
+ import {
+   Block as BlockProto,
+   type Delta,
+@@ -118,7 +119,7 @@ export class AppRoot {
+         // This is how v1 used to work, and we don't want any backward
+         // incompatibility.
+         if (isInitialRender) {
+-          waitElement = makeElementWithInfoText("Please wait...")
++          waitElement = makeElementWithInfoText(translate("Please wait..."))
+         }
+         break
+ 
+--- a/frontend/lib/src/util/FileHelper.ts
++++ b/frontend/lib/src/util/FileHelper.ts
+@@ -16,6 +16,8 @@
+ 
+ import type { FileRejection as DropzoneFileRejection } from "react-dropzone"
+ 
++import { translate } from "@streamlit/connection"
++
+ import { UploadFileInfo } from "~lib/components/shared/UploadedFile/UploadFileInfo"
+ import { isFromWindows } from "~lib/util/utils"
+ 
+@@ -300,17 +302,16 @@ const getErrorMessage = (
+ ): string => {
+   switch (errorCode) {
+     case "file-too-large":
+-      return `File must be ${getSizeDisplay(
+-        maxUploadSizeInBytes,
+-        FileSize.Byte
+-      )} or smaller.`
++      return translate("File must be {size} or smaller.", {
++        size: getSizeDisplay(maxUploadSizeInBytes, FileSize.Byte),
++      })
+     case "file-invalid-type":
+-      return `${file.type} files are not allowed.`
++      return translate("{type} files are not allowed.", { type: file.type })
+     case "file-too-small":
+       // This should not fire.
+-      return `File size is too small.`
++      return translate("File size is too small.")
+     case "too-many-files":
+-      return "Only one file is allowed."
++      return translate("Only one file is allowed.")
+     default:
+       return "Unexpected error. Please try again."
+   }

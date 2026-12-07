@@ -1,0 +1,499 @@
+--- a/frontend/app/src/App.tsx
++++ b/frontend/app/src/App.tsx
+@@ -800,7 +800,11 @@ export class App extends PureComponent<Props, State> {
+             this.showError("Action rejected", { message: outcome.code })
+         },
+         heartbeat: () => this.handleHeartbeatAck(),
+-        failed: code => LOG.error(`Session protocol: ${code}`),
++        failed: code => {
++          LOG.error(`Session protocol: ${code}`)
++          if (code === "incompatible_build" || code === "unsupported_version")
++            this.reloadForServedBuild(code)
++        },
+       }
+     }
+     this.connectionManager = new ConnectionManager({
+@@ -2928,7 +2932,21 @@ export class App extends PureComponent<Props, State> {
+   private readonly sendBackMsg = (msg: BackMsg): void => {
+     if (this.connectionManager) {
+       LOG.info(msg)
+-      this.connectionManager.sendMessage(msg)
++      try {
++        this.connectionManager.sendMessage(msg)
++      } catch (error) {
++        // The session protocol refuses a command its queue cannot hold or
++        // sent before the session is ready: the user is told, nothing is
++        // silently dropped (docs/specs/session_protocol.md, S-18).
++        this.showError("Action not sent", {
++          message:
++            error instanceof Error && error.message === "resource_exhausted"
++              ? "Too many actions are waiting for the server. Wait for them to complete, then try again."
++              : `The session is not ready for this action (${String(
++                  error instanceof Error ? error.message : error
++                )}). Try again in a moment.`,
++        })
++      }
+     } else {
+       LOG.error(
+         `Not connected. Cannot send back message: ${msg.type ?? "unknown"}`
+@@ -2936,6 +2954,29 @@ export class App extends PureComponent<Props, State> {
+     }
+   }
+ 
++  /**
++   * The server serves another frontend build than this page's: reload once
++   * onto it. A second refusal within a minute is shown, not retried, so a
++   * misconfigured deployment cannot loop (docs/specs/session_protocol.md,
++   * S-21 and R-4).
++   */
++  private reloadForServedBuild(code: string): void {
++    const key = "blitnoi:session:reloaded-for-build"
++    try {
++      const last = Number(sessionStorage.getItem(key) ?? "0")
++      if (Date.now() - last < 60_000) {
++        this.showError("Incompatible frontend", {
++          message: `The server refuses this page's build (${code}) after a reload. Clear the browser cache or check the deployment.`,
++        })
++        return
++      }
++      sessionStorage.setItem(key, String(Date.now()))
++    } catch {
++      /* Without storage, reload once per page load anyway. */
++    }
++    window.location.reload()
++  }
++
+   /**
+    * Updates the app body when there's a connection error.
+    */
+--- a/frontend/app/src/App.tsx.orig
++++ b/frontend/app/src/App.tsx.orig
+@@ -645,6 +645,13 @@ export class App extends PureComponent<Props, State> {
+     )
+ 
+     this.backendOperationClient = new BackendOperationClient({
++      loadDataframeChunk: (payload, timeoutMs) => {
++        // Worker-local sessions have no HTTP source resolver.
++        if (!this.connectionManager?.session?.httpDataframes) return undefined
++        if (!this.isServerConnected())
++          return Promise.reject(new Error("Connection closed"))
++        return this.sessionView?.loadDataframeChunk(payload, timeoutMs)
++      },
+       sendRequest: request => {
+         // Check connection before sending to fail fast instead of timing out
+         if (!this.isServerConnected() || !this.sessionInfo.isSet) {
+@@ -1184,6 +1191,7 @@ export class App extends PureComponent<Props, State> {
+ 
+       // Clean up pending backend operation requests on disconnect
+       this.backendOperationClient.cleanup()
++      this.sessionView?.cancelDataframeChunks()
+     }
+ 
+     if (this.isInitializingConnectionManager) {
+--- a/frontend/app/src/SessionView.ts
++++ b/frontend/app/src/SessionView.ts
+@@ -171,7 +171,12 @@ export class SessionView {
+             ? Element.decode(node.content.data ?? new Uint8Array())
+             : undefined
+         if (element?.toast || element?.balloons || element?.snow) return
+-        throw new Error("effect_target_removed")
++        // The target is gone or replaced since the effect was journaled: the
++        // effect is cancelled, which advances the handled cursor. Failing
++        // would leave the effect unacknowledged and resent at every
++        // reconnection (docs/specs/session_protocol.md, S-15).
++        console.warn("Session effect cancelled: its target was removed")
++        return
+       }
+       if (node.content?.kind === 1) {
+         const block = Block.decode(node.content.data ?? new Uint8Array())
+@@ -190,7 +195,10 @@ export class SessionView {
+         element.blitnoiFocus = false
+         node.content!.data = Element.encode(element).finish()
+         const root = this.render.effect(this.model, node)
+-        if (!root) throw new Error("effect_target_removed")
++        if (!root) {
++          console.warn("Session effect cancelled: its target was removed")
++          return
++        }
+         await this.callbacks.commit(root)
+         if (focus)
+           await this.focus(
+--- a/frontend/connection/src/SessionPayloads.retry.test.ts
++++ b/frontend/connection/src/SessionPayloads.retry.test.ts
+@@ -30,6 +30,7 @@ const response = (): Response =>
+   })
+ 
+ afterEach(() => vi.useRealTimers())
++beforeEach(() => vi.spyOn(Math, "random").mockReturnValue(0))
+ 
+ it("retries network failures twice with backoff and remembers exhaustion", async () => {
+   vi.useFakeTimers()
+--- a/frontend/connection/src/SessionPayloads.ts
++++ b/frontend/connection/src/SessionPayloads.ts
+@@ -182,7 +182,9 @@ export class SessionPayloads {
+                 job.controller.signal.removeEventListener("abort", abort)
+                 resolve()
+               },
+-              250 * 4 ** attempt
++              // Exponential backoff with jitter, so retries of many
++              // references do not align (S-22).
++              250 * 4 ** attempt * (1 + Math.random() / 2)
+             )
+             job.controller.signal.addEventListener("abort", abort, {
+               once: true,
+--- a/frontend/connection/src/SessionTransport.test.ts
++++ b/frontend/connection/src/SessionTransport.test.ts
+@@ -1,7 +1,7 @@
+ // Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
+ import { blitnoi } from "@streamlit/protobuf"
+ import { SessionTransport, type SessionCallbacks } from "./SessionTransport"
+-import { integer } from "./SessionState"
++import { contentHash, integer } from "./SessionState"
+ 
+ const protocol = blitnoi.session.v1
+ const limits = {
+@@ -268,3 +268,148 @@ it("does not repeat an already handled effect from a recovered checkpoint", asyn
+   ).toBe(1n)
+   client.close()
+ })
++
++function update(
++  baseVersion: number,
++  version: number
++): blitnoi.session.v1.ServerFrame.$Properties {
++  return {
++    connectionGeneration: 1,
++    update: {
++      baseVersion,
++      revision: { epoch: "epoch", version },
++      operations: [],
++    },
++  }
++}
++
++it("echoes the served build identity in Hello", () => {
++  document.head.innerHTML =
++    '<meta name="blitnoi-session-build" content="0abc">'
++  const { sent } = setup()
++  expect(sent[0].hello?.appBuild).toBe("0abc")
++  document.head.innerHTML = '<meta name="blitnoi-session-build" content="x!">'
++  expect(setup().sent[0].hello?.appBuild).toBe("")
++  document.head.innerHTML = ""
++})
++
++it("resynchronizes on a base mismatch a bounded number of times", async () => {
++  const { client, callbacks, sent } = setup()
++  await client.receive(welcome())
++  await client.receive(frame(update(0, 1)))
++  // An update whose base the client does not hold: ask for a snapshot on
++  // this connection instead of failing.
++  await client.receive(frame(update(5, 6)))
++  expect(callbacks.failed).not.toHaveBeenCalled()
++  expect(sent.filter(value => value.resynchronize)).toHaveLength(1)
++  expect(Number(sent.at(-1)?.resynchronize?.version)).toBe(1)
++  // Updates composed before the server saw the request are ignored; the
++  // snapshot that follows replaces the page and resets the budget.
++  await client.receive(frame(update(6, 7)))
++  expect(callbacks.state).toHaveBeenCalledTimes(1)
++  const snapshot = blitnoi.session.v1.Snapshot.encode({
++    protocolVersion: 1,
++    revision: { epoch: "epoch", version: 9 },
++    nodes: [],
++  }).finish()
++  await client.receive(
++    frame({
++      connectionGeneration: 1,
++      snapshotBegin: {
++        id: 7,
++        revision: { epoch: "epoch", version: 9 },
++        hash: contentHash(snapshot),
++        size: snapshot.length,
++      },
++    })
++  )
++  await client.receive(
++    frame({
++      connectionGeneration: 1,
++      snapshotChunk: { id: 7, offset: 0, data: snapshot, last: true },
++    })
++  )
++  expect(callbacks.state).toHaveBeenCalledTimes(2)
++  expect(Number(client.state.revision.version)).toBe(9)
++  await client.receive(frame(update(9, 10)))
++  expect(callbacks.state).toHaveBeenCalledTimes(3)
++  // A mismatch asks again; snapshots that fail to install ask again, three
++  // times in all, then the failure is a protocol error.
++  const corrupt = async (): Promise<void> => {
++    await client.receive(
++      frame({
++        connectionGeneration: 1,
++        snapshotBegin: {
++          id: 8,
++          revision: { epoch: "epoch", version: 20 },
++          hash: "0".repeat(64),
++          size: snapshot.length,
++        },
++      })
++    )
++    await client.receive(
++      frame({
++        connectionGeneration: 1,
++        snapshotChunk: { id: 8, offset: 0, data: snapshot, last: true },
++      })
++    )
++  }
++  await client.receive(frame(update(50, 51)))
++  await corrupt()
++  await corrupt()
++  expect(callbacks.failed).not.toHaveBeenCalled()
++  expect(sent.filter(value => value.resynchronize)).toHaveLength(4)
++  await corrupt()
++  expect(callbacks.failed).toHaveBeenCalledWith("snapshot_integrity")
++  expect(client.state.revision.version).toBeDefined()
++})
++
++it("does not resend commands the server accepted, and drops stale ones", async () => {
++  vi.setSystemTime(new Date("2026-10-05T10:00:00Z"))
++  const { client, callbacks, sent } = setup()
++  await client.receive(welcome())
++  client.send({ rerunScript: {} })
++  client.send({ rerunScript: {} })
++  vi.setSystemTime(new Date("2026-10-05T10:03:00Z"))
++  client.send({ rerunScript: {} })
++  expect(sent.filter(value => value.command)).toHaveLength(3)
++  client.close()
++  client.open(bytes => sent.push(protocol.ClientFrame.decode(bytes)))
++  const before = sent.length
++  await client.receive(
++    frame({
++      connectionGeneration: 2,
++      welcome: {
++        protocolVersion: 1,
++        sessionId: "session",
++        ticket: "ticket",
++        clientInstanceId: "client",
++        connectionGeneration: 2,
++        current: { epoch: "epoch", version: 0 },
++        limits,
++        acceptedSeq: 1,
++      },
++    })
++  )
++  // Sequence 1 was accepted (its outcome comes on the outcome lane);
++  // sequence 2 is older than the outcome retention; sequence 3 is resent.
++  const resent = sent.slice(before).filter(value => value.command)
++  expect(resent.map(value => Number(value.command?.seq))).toEqual([3])
++  expect(callbacks.outcome).toHaveBeenCalledTimes(1)
++  const outcome = vi.mocked(callbacks.outcome).mock.calls[0][0]
++  expect(Number(outcome.seq)).toBe(2)
++  expect(outcome.status).toBe(protocol.CommandOutcome.Status.REJECTED)
++  expect(outcome.code).toBe("expired")
++})
++
++it("reports a refusal that answers Hello before any welcome", async () => {
++  const { client, callbacks } = setup()
++  await client.receive(
++    frame({
++      connectionGeneration: 0,
++      error: { code: "incompatible_build", retryable: false },
++    })
++  )
++  expect(callbacks.failed).toHaveBeenCalledWith("incompatible_build")
++  expect(callbacks.welcome).not.toHaveBeenCalled()
++})
+--- a/frontend/connection/src/SessionTransport.ts
++++ b/frontend/connection/src/SessionTransport.ts
+@@ -26,6 +26,35 @@ interface Identity {
+   tab: string
+ }
+ 
++/** The identity of the frontend build the page came from, which the server
++ * wrote into the page it served; echoed in Hello so a page from another build
++ * is told so instead of retrying a protocol it may not speak. */
++export function servedBuild(): string {
++  if (typeof document === "undefined") return ""
++  const content =
++    document
++      .querySelector('meta[name="blitnoi-session-build"]')
++      ?.getAttribute("content") ?? ""
++  return /^[0-9a-f]{1,128}$/.test(content) ? content : ""
++}
++
++/** Reducer failures a fresh snapshot repairs; anything else is final. */
++const RESYNCHRONIZABLE = new Set([
++  "wrong_base",
++  "wrong_epoch",
++  "unknown_node",
++  "missing_parent",
++  "path_collision",
++  "duplicate_node",
++  "snapshot_barrier",
++  "effect_barrier",
++  "invalid_snapshot_boundary",
++  "invalid_snapshot_chunk",
++  "snapshot_integrity",
++])
++const RESYNCHRONIZATIONS = 3
++const DEFAULT_OUTCOME_AGE_MS = 120_000
++
+ function safeNumber(
+   value: number | { toString(): string } | null | undefined
+ ): number {
+@@ -48,8 +77,13 @@ export class SessionTransport {
+   private generation = 0
+   private effectHandled = 0
+   private outcomeHandled = 0
+-  private readonly commands = new Map<number, Uint8Array>()
++  private readonly commands = new Map<
++    number,
++    { bytes: Uint8Array; at: number }
++  >()
+   private commandBytes = 0
++  private resynchronizations = 0
++  private resynchronizing = false
+   private sender?: (bytes: Uint8Array) => void
+   private connected = false
+   httpDataframes = false
+@@ -200,6 +234,7 @@ export class SessionTransport {
+           applied: this.needsSnapshot ? undefined : this.applied,
+           handledEffect: this.effectHandled,
+           handledOutcome: this.outcomeHandled,
++          appBuild: servedBuild(),
+         },
+       },
+       0
+@@ -240,14 +275,26 @@ export class SessionTransport {
+         }
+       })
+       .catch((error: unknown) => {
+-        if (connection === this.connection) {
+-          this.needsSnapshot = true
+-          const code =
+-            error instanceof Error && /^[a-z_]{1,48}$/.test(error.message)
+-              ? error.message
+-              : "invalid_frame"
+-          this.callbacks.failed(code)
++        if (connection !== this.connection) return
++        const code =
++          error instanceof Error && /^[a-z_]{1,48}$/.test(error.message)
++            ? error.message
++            : "invalid_frame"
++        if (
++          RESYNCHRONIZABLE.has(code) &&
++          this.connected &&
++          this.resynchronizations < RESYNCHRONIZATIONS
++        ) {
++          // Ask the server for a snapshot on this connection, a bounded
++          // number of times, before reporting a protocol error (S-3, S-22).
++          this.resynchronizations += 1
++          this.resynchronizing = true
++          this.staging = undefined
++          this.sendFrame({ resynchronize: { ...this.state.revision } })
++          return
+         }
++        this.needsSnapshot = true
++        this.callbacks.failed(code)
+       })
+     return this.processing
+   }
+@@ -290,7 +337,7 @@ export class SessionTransport {
+     ) {
+       throw new Error("resource_exhausted")
+     }
+-    this.commands.set(this.nextSequence++, bytes)
++    this.commands.set(this.nextSequence++, { bytes, at: Date.now() })
+     this.commandBytes += bytes.length
+     this.sendFrame({ command })
+   }
+@@ -351,6 +398,8 @@ export class SessionTransport {
+     frame: blitnoi.session.v1.ServerFrame,
+     connection: number
+   ): Promise<void> {
++    // A refusal may answer Hello itself, before any generation is agreed.
++    if (frame.error) throw new Error(frame.error.code || "protocol_error")
+     if (frame.welcome) {
+       if (
+         this.connected ||
+@@ -428,8 +477,31 @@ export class SessionTransport {
+       }
+       this.persistIdentity()
+       this.connected = true
+-      for (const bytes of this.commands.values())
+-        this.sendFrame({ command: protocol.Command.decode(bytes) })
++      this.resynchronizing = false
++      this.resynchronizations = 0
++      // Commands the server accepted are not submitted again (S-24): their
++      // outcomes arrive on the outcome lane. A command unaccepted for longer
++      // than the outcome retention is not resent either: its result could
++      // no longer be told apart from an expired one (S-18).
++      const accepted = safeNumber(welcome.acceptedSeq)
++      const age = this.limits.outcomeAgeMs || DEFAULT_OUTCOME_AGE_MS
++      for (const [seq, entry] of [...this.commands]) {
++        if (seq <= accepted) continue
++        if (Date.now() - entry.at > age) {
++          this.commandBytes -= entry.bytes.length
++          this.commands.delete(seq)
++          this.callbacks.outcome(
++            protocol.CommandOutcome.create({
++              clientInstanceId: this.client,
++              seq,
++              status: protocol.CommandOutcome.Status.REJECTED,
++              code: "expired",
++            })
++          )
++          continue
++        }
++        this.sendFrame({ command: protocol.Command.decode(entry.bytes) })
++      }
+       this.callbacks.welcome(welcome)
+       return
+     }
+@@ -439,16 +511,21 @@ export class SessionTransport {
+     )
+       throw new Error("stale_connection")
+     if (frame.update) {
++      // Updates composed before the server saw the resynchronization
++      // request cannot apply; the snapshot that follows replaces them.
++      if (this.resynchronizing) return
+       if (this.staging) throw new Error("snapshot_barrier")
+       const update = this.state.apply(frame.update)
+       const revision = { ...this.state.revision }
+       await this.callbacks.state(this.state, update)
+       if (connection === this.connection) {
+         this.applied = revision
++        this.resynchronizations = 0
+         this.acknowledge()
+       }
+     } else if (frame.snapshotBegin) {
+-      if (this.staging) throw new Error("snapshot_barrier")
++      if (this.staging && !this.resynchronizing)
++        throw new Error("snapshot_barrier")
+       this.staging = new SnapshotStaging(
+         frame.snapshotBegin,
+         safeNumber(this.limits.snapshotBytes)
+@@ -464,6 +541,8 @@ export class SessionTransport {
+         this.staging = undefined
+         this.applied = { ...snapshot.revision! }
+         this.needsSnapshot = false
++        this.resynchronizing = false
++        this.resynchronizations = 0
+         this.acknowledge()
+       }
+     } else if (frame.outcome) {
+@@ -478,7 +557,7 @@ export class SessionTransport {
+       this.callbacks.outcome(outcome)
+       if (outcome.status !== protocol.CommandOutcome.Status.ACCEPTED) {
+         const key = safeNumber(outcome.seq)
+-        this.commandBytes -= this.commands.get(key)?.length ?? 0
++        this.commandBytes -= this.commands.get(key)?.bytes.length ?? 0
+         this.commands.delete(key)
+       }
+       this.outcomeHandled = delivery
+@@ -516,7 +595,6 @@ export class SessionTransport {
+       this.effectHandled = sequence
+       this.acknowledge()
+     } else if (frame.heartbeat) this.callbacks.heartbeat()
+-    else if (frame.error) throw new Error(frame.error.code ?? "protocol_error")
+     else throw new Error("invalid_frame")
+   }
+ }

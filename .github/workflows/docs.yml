@@ -1,0 +1,55 @@
+# The documentation site of mkdocs.yml, built strictly on every push to main
+# and every pull request: a link to a page or an anchor that does not exist
+# fails it. A push to main also publishes the site on GitHub Pages when the
+# repository variable PAGES_PUBLISH is "true" (Settings > Secrets and
+# variables > Actions > Variables), with Pages set to deploy from GitHub
+# Actions (Settings > Pages). Without it, the site is only built.
+name: Docs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UV_FROZEN: "1"
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      # The docs group alone: the site needs no build of the package.
+      - run: uv run --isolated --only-group docs mkdocs build --strict
+      - if: github.event_name == 'push' && vars.PAGES_PUBLISH == 'true'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  publish:
+    name: Publish on GitHub Pages
+    if: github.event_name == 'push' && vars.PAGES_PUBLISH == 'true'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

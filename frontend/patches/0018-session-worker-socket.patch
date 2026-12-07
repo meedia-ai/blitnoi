@@ -1,0 +1,718 @@
+--- a/frontend/connection/src/SessionSocketRing.ts
++++ b/frontend/connection/src/SessionSocketRing.ts
+@@ -0,0 +1,127 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++/** A ring of frames in shared memory, from the socket's worker to the page.
++ *
++ * After a click, Chromium holds back every task queued on the page's thread
++ * (timers, posted messages, the WebSocket's own events) until the frame that
++ * follows the click has rendered: the server's reply, however fast, reaches
++ * the page after that frame and is painted a frame later. A worker's thread
++ * is not held back. The worker writes each frame it receives here as well as
++ * posting it; the page reads the ring in `requestAnimationFrame`, which runs
++ * before the frame is rendered, and so paints the reply in the frame the
++ * click was waiting for. Shared memory needs a cross-origin isolated page
++ * (`blitnoi.protocol.crossOriginIsolation`); without it only the posted
++ * messages travel.
++ *
++ * Both paths carry every frame, numbered by the worker. The page applies a
++ * frame once, from whichever path brings it first, and in order: a ring
++ * record that is not the next frame waits for the posted messages to catch
++ * up, and a frame the ring had no room for (its record is skipped) arrives
++ * by message alone. Records are `[seq, length, bytes…]` padded to 4 bytes;
++ * positions are counters that wrap with the power-of-two size.
++ */
++
++const HEADER_BYTES = 16
++const WRITE = 0
++const READ = 1
++export const DEFAULT_RING_BYTES = 512 * 1024
++
++export interface RingFrame {
++  seq: number
++  data: ArrayBuffer
++}
++
++function layout(buffer: SharedArrayBuffer): {
++  header: Int32Array
++  words: Int32Array
++  bytes: Uint8Array
++  size: number
++} {
++  const size = buffer.byteLength - HEADER_BYTES
++  if (size < 4096 || (size & (size - 1)) !== 0)
++    throw new Error("ring size must be a power of two")
++  return {
++    header: new Int32Array(buffer, 0, HEADER_BYTES / 4),
++    words: new Int32Array(buffer, HEADER_BYTES, size / 4),
++    bytes: new Uint8Array(buffer, HEADER_BYTES, size),
++    size,
++  }
++}
++
++export function allocateRing(
++  bytes: number = DEFAULT_RING_BYTES
++): SharedArrayBuffer {
++  return new SharedArrayBuffer(HEADER_BYTES + bytes)
++}
++
++function padded(length: number): number {
++  return 8 + ((length + 3) & ~3)
++}
++
++/** The worker's end: writes frames while there is room for them. */
++export class RingProducer {
++  private readonly ring: ReturnType<typeof layout>
++  constructor(buffer: SharedArrayBuffer) {
++    this.ring = layout(buffer)
++  }
++
++  /** Writes frame `seq`; false when it does not fit, in which case it is
++   * left to the posted message. A frame over half the ring never fits, so
++   * that one frame cannot starve the ones behind it. */
++  push(seq: number, data: Uint8Array): boolean {
++    const { header, words, bytes, size } = this.ring
++    const needed = padded(data.length)
++    if (needed > size / 2) return false
++    const write = Atomics.load(header, WRITE)
++    const read = Atomics.load(header, READ)
++    const used = (write - read) | 0
++    if (needed > size - used) return false
++    const mask = size - 1
++    words[(write & mask) >> 2] = seq
++    words[((write + 4) & mask) >> 2] = data.length
++    const start = (write + 8) & mask
++    const first = Math.min(data.length, size - start)
++    bytes.set(data.subarray(0, first), start)
++    if (first < data.length) bytes.set(data.subarray(first), 0)
++    Atomics.store(header, WRITE, (write + needed) | 0)
++    return true
++  }
++}
++
++/** The page's end: reads the frames the worker wrote, in order, once. */
++export class RingConsumer {
++  private readonly ring: ReturnType<typeof layout>
++  constructor(buffer: SharedArrayBuffer) {
++    this.ring = layout(buffer)
++  }
++
++  /** The frames after `applied` that are the next in sequence, each copied
++   * out of the ring; stops at a frame that is not the next one (a skipped
++   * record or a posted message will bring it). Records at or before
++   * `applied` are dropped: the posted messages brought them first. */
++  pull(applied: number): RingFrame[] {
++    const { header, words, bytes, size } = this.ring
++    const mask = size - 1
++    const write = Atomics.load(header, WRITE)
++    let read = Atomics.load(header, READ)
++    const frames: RingFrame[] = []
++    let last = applied
++    while (((write - read) | 0) > 0) {
++      const seq = words[(read & mask) >> 2]
++      const length = words[((read + 4) & mask) >> 2]
++      const needed = padded(length)
++      if (seq > last + 1) break
++      if (seq === last + 1) {
++        const data = new Uint8Array(length)
++        const start = (read + 8) & mask
++        const first = Math.min(length, size - start)
++        data.set(bytes.subarray(start, start + first))
++        if (first < length) data.set(bytes.subarray(0, length - first), first)
++        frames.push({ seq, data: data.buffer })
++        last = seq
++      }
++      read = (read + needed) | 0
++    }
++    Atomics.store(header, READ, read)
++    return frames
++  }
++}
+--- a/frontend/connection/src/SessionSocket.worker.ts
++++ b/frontend/connection/src/SessionSocket.worker.ts
+@@ -0,0 +1,60 @@
++// Copyright (c) 2026 Blitnoi contributors. Licensed under Apache-2.0.
++/** The session's WebSocket, held off the page's thread (see
++ * `SessionSocketRing`): every frame is numbered, written to the shared ring
++ * when there is one, and posted to the page. */
++import { RingProducer } from "./SessionSocketRing"
++
++export type ToWorker =
++  | {
++      type: "open"
++      url: string
++      protocols: string[]
++      ring?: SharedArrayBuffer
++    }
++  | { type: "send"; bytes: Uint8Array<ArrayBuffer> }
++  | { type: "close"; code?: number; reason?: string }
++
++export type FromWorker =
++  | { type: "open" }
++  | { type: "message"; seq: number; data: ArrayBuffer }
++  | { type: "close"; code: number; reason: string; wasClean: boolean }
++  | { type: "error" }
++
++let socket: WebSocket | undefined
++let ring: RingProducer | undefined
++let seq = 0
++
++function post(message: FromWorker, transfer: ArrayBuffer[] = []): void {
++  self.postMessage(message, { transfer })
++}
++
++self.onmessage = (event: MessageEvent<ToWorker>): void => {
++  const message = event.data
++  if (message.type === "open") {
++    ring = message.ring ? new RingProducer(message.ring) : undefined
++    socket = new WebSocket(message.url, message.protocols)
++    socket.binaryType = "arraybuffer"
++    socket.onopen = (): void => post({ type: "open" })
++    socket.onclose = (closed): void =>
++      post({
++        type: "close",
++        code: closed.code,
++        reason: closed.reason,
++        wasClean: closed.wasClean,
++      })
++    socket.onerror = (): void => post({ type: "error" })
++    socket.onmessage = (received: MessageEvent): void => {
++      const data: ArrayBuffer =
++        received.data instanceof ArrayBuffer
++          ? received.data
++          : new TextEncoder().encode(String(received.data)).buffer
++      seq += 1
++      ring?.push(seq, new Uint8Array(data))
++      post({ type: "message", seq, data }, [data])
++    }
++  } else if (message.type === "send") {
++    socket?.send(message.bytes)
++  } else if (message.type === "close") {
++    socket?.close(message.code, message.reason)
++  }
++}
+--- a/frontend/connection/src/SessionSocket.ts
++++ b/frontend/connection/src/SessionSocket.ts
+@@ -1,4 +1,11 @@
+ /** Transport surface shared by the server socket and the Pyodide worker. */
++import type { FromWorker, ToWorker } from "./SessionSocket.worker"
++import {
++  allocateRing,
++  RingConsumer,
++  type RingFrame,
++} from "./SessionSocketRing"
++
+ export type SessionSocket = Pick<
+   WebSocket,
+   "binaryType" | "readyState" | "send" | "close" | "addEventListener"
+@@ -13,12 +20,184 @@
+   }
+ }
+ 
+-/** The pack bootstrap supplies the local factory before the app loads. */
++/** How long after the page last sent or received something its frames are
++ * read from the shared ring at every animation frame: long enough to cover
++ * a reply and the run it starts, short enough that an idle page polls
++ * nothing. */
++export const POLL_WINDOW_MS = 2000
++
++/** Whether the page may share memory with a worker, which the server grants
++ * by serving it cross-origin isolated. */
++export function canShareMemory(): boolean {
++  return (
++    typeof crossOriginIsolated !== "undefined" &&
++    crossOriginIsolated &&
++    typeof SharedArrayBuffer === "function" &&
++    typeof Worker === "function"
++  )
++}
++
++export interface WorkerSocketOptions {
++  createWorker?: () => Worker
++  ring?: SharedArrayBuffer | null
++  requestFrame?: (callback: () => void) => void
++  now?: () => number
++}
++
++/** A WebSocket held by a worker, which the page talks to by messages and,
++ * while it expects a reply, by the shared ring it reads before each frame is
++ * rendered (`SessionSocketRing`). It has the surface the connection uses. */
++export class WorkerSessionSocket extends EventTarget implements SessionSocket {
++  /** Whether a worker failed on this page, after which the browser's own
++   * socket is used instead. */
++  static unavailable = false
++  binaryType: BinaryType = "arraybuffer"
++  readyState: 0 | 1 | 2 | 3 = 0
++  private readonly worker: Worker
++  private readonly consumer?: RingConsumer
++  private readonly requestFrame: (callback: () => void) => void
++  private readonly now: () => number
++  private applied = 0
++  private pollUntil = 0
++  private polling = false
++
++  constructor(
++    url: string,
++    protocols: string[],
++    options: WorkerSocketOptions = {}
++  ) {
++    super()
++    this.requestFrame =
++      options.requestFrame ??
++      (callback => {
++        requestAnimationFrame(callback)
++      })
++    this.now = options.now ?? (() => performance.now())
++    const ring =
++      options.ring === undefined
++        ? canShareMemory()
++          ? allocateRing()
++          : null
++        : options.ring
++    this.consumer = ring ? new RingConsumer(ring) : undefined
++    this.worker =
++      options.createWorker?.() ??
++      new Worker(new URL("./SessionSocket.worker.ts", import.meta.url), {
++        type: "module",
++      })
++    this.worker.onmessage = (event: MessageEvent<FromWorker>): void =>
++      this.fromWorker(event.data)
++    this.worker.onerror = (): void => {
++      // The worker's script did not load or run: this page falls back to
++      // its own socket for the connections that follow.
++      WorkerSessionSocket.unavailable = true
++      this.readyState = 3
++      this.dispatchEvent(new Event("error"))
++      this.worker.terminate()
++    }
++    this.toWorker({ type: "open", url, protocols, ring: ring ?? undefined })
++  }
++
++  send(data: string | ArrayBufferLike | Blob | ArrayBufferView): void {
++    if (this.readyState !== 1) throw new Error("socket_not_open")
++    // Protobuf writers hand out views of a pooled buffer: copy, then move.
++    let bytes: Uint8Array<ArrayBuffer>
++    if (typeof data === "string") bytes = new TextEncoder().encode(data)
++    else if (ArrayBuffer.isView(data))
++      bytes = new Uint8Array(
++        data.buffer,
++        data.byteOffset,
++        data.byteLength
++      ).slice()
++    else if (data instanceof ArrayBuffer) bytes = new Uint8Array(data.slice(0))
++    else throw new Error("unsupported_data")
++    this.toWorker({ type: "send", bytes }, [bytes.buffer])
++    this.expectFrames()
++  }
++
++  close(code?: number, reason?: string): void {
++    if (this.readyState >= 2) return
++    this.readyState = 2
++    this.toWorker({ type: "close", code, reason })
++  }
++
++  private toWorker(message: ToWorker, transfer: ArrayBuffer[] = []): void {
++    this.worker.postMessage(message, { transfer })
++  }
++
++  private fromWorker(message: FromWorker): void {
++    if (message.type === "open") {
++      if (this.readyState !== 0) return
++      this.readyState = 1
++      this.dispatchEvent(new Event("open"))
++    } else if (message.type === "message") {
++      // The ring may have brought this frame already: it is applied once.
++      this.deliver(message)
++      this.expectFrames()
++    } else if (message.type === "close") {
++      if (this.readyState === 3) return
++      this.readyState = 3
++      this.pollUntil = 0
++      this.worker.terminate()
++      this.dispatchEvent(
++        typeof CloseEvent === "function"
++          ? new CloseEvent("close", {
++              code: message.code,
++              reason: message.reason,
++              wasClean: message.wasClean,
++            })
++          : new Event("close")
++      )
++    } else if (message.type === "error") {
++      this.dispatchEvent(new Event("error"))
++    }
++  }
++
++  private deliver(frame: RingFrame): void {
++    if (frame.seq <= this.applied) return
++    this.applied = frame.seq
++    this.dispatchEvent(new MessageEvent("message", { data: frame.data }))
++  }
++
++  /** Reads the ring before each frame is rendered, for a while after the
++   * page last sent or received anything. */
++  private expectFrames(): void {
++    if (!this.consumer || this.readyState !== 1) return
++    this.pollUntil = this.now() + POLL_WINDOW_MS
++    if (this.polling) return
++    this.polling = true
++    const poll = (): void => {
++      if (this.readyState !== 1 || this.now() > this.pollUntil) {
++        this.polling = false
++        return
++      }
++      this.pollRing()
++      this.requestFrame(poll)
++    }
++    this.requestFrame(poll)
++  }
++
++  /** Applies the frames the ring holds; exposed for the page's own hooks. */
++  pollRing(): number {
++    if (!this.consumer || this.readyState !== 1) return 0
++    const frames = this.consumer.pull(this.applied)
++    for (const frame of frames) this.deliver(frame)
++    if (frames.length) this.pollUntil = this.now() + POLL_WINDOW_MS
++    return frames.length
++  }
++}
++
++/** The pack bootstrap supplies the local factory before the app loads. On a
++ * cross-origin isolated page the socket lives in a worker, so that a reply
++ * is painted in the frame that follows the click; elsewhere it is the
++ * browser's own. */
+ export function createSessionSocket(
+   url: string,
+   protocols: string[]
+ ): Promise<SessionSocket> {
+-  return window.__blitnoiCreateSessionSocket
+-    ? window.__blitnoiCreateSessionSocket(url, protocols)
+-    : Promise.resolve(new WebSocket(url, protocols))
++  if (window.__blitnoiCreateSessionSocket)
++    return window.__blitnoiCreateSessionSocket(url, protocols)
++  if (canShareMemory() && !WorkerSessionSocket.unavailable)
++    return Promise.resolve(new WorkerSessionSocket(url, protocols))
++  return Promise.resolve(new WebSocket(url, protocols))
+ }
+--- a/frontend/connection/src/SessionSocketRing.test.ts
++++ b/frontend/connection/src/SessionSocketRing.test.ts
+@@ -0,0 +1,64 @@
++import { describe, expect, it } from "vitest"
++
++import { allocateRing, RingConsumer, RingProducer } from "./SessionSocketRing"
++
++const frame = (seq: number, length = 5): Uint8Array =>
++  new Uint8Array(length).fill(seq & 0xff)
++
++describe("the shared frame ring", () => {
++  it("delivers frames in order, once, and drops those a message brought", () => {
++    const ring = allocateRing(4096)
++    const producer = new RingProducer(ring)
++    const consumer = new RingConsumer(ring)
++    expect(consumer.pull(0)).toEqual([])
++    expect(producer.push(1, frame(1))).toBe(true)
++    expect(producer.push(2, frame(2, 3))).toBe(true)
++    const first = consumer.pull(0)
++    expect(first.map(f => f.seq)).toEqual([1, 2])
++    expect(new Uint8Array(first[1].data)).toEqual(frame(2, 3))
++    // Frames 3 and 4 came by message; 5 is new.
++    producer.push(3, frame(3))
++    producer.push(4, frame(4))
++    producer.push(5, frame(5))
++    expect(consumer.pull(4).map(f => f.seq)).toEqual([5])
++    expect(consumer.pull(5)).toEqual([])
++  })
++
++  it("waits for a skipped frame rather than applying the ones after it", () => {
++    const ring = allocateRing(4096)
++    const producer = new RingProducer(ring)
++    const consumer = new RingConsumer(ring)
++    // Over half the ring: never written, left to the posted message.
++    expect(producer.push(1, frame(1, 3000))).toBe(false)
++    expect(producer.push(2, frame(2))).toBe(true)
++    expect(consumer.pull(0)).toEqual([])
++    // Once the message brought 1, the ring's 2 applies.
++    expect(consumer.pull(1).map(f => f.seq)).toEqual([2])
++  })
++
++  it("wraps around its end and refuses what does not fit", () => {
++    const ring = allocateRing(4096)
++    const producer = new RingProducer(ring)
++    const consumer = new RingConsumer(ring)
++    let seq = 0
++    let applied = 0
++    for (let round = 0; round < 40; round++) {
++      // Fill until full, then drain: positions wrap many times over.
++      let pushed = 0
++      while (producer.push(seq + 1, frame(seq + 1, 1000 + (seq % 7)))) {
++        seq += 1
++        pushed += 1
++      }
++      expect(pushed).toBeGreaterThan(0)
++      const frames = consumer.pull(applied)
++      expect(frames.map(f => f.seq)).toEqual(
++        Array.from({ length: pushed }, (_, i) => applied + 1 + i)
++      )
++      for (const f of frames)
++        expect(new Uint8Array(f.data)).toEqual(
++          frame(f.seq, 1000 + ((f.seq - 1) % 7))
++        )
++      applied = seq
++    }
++  })
++})
+--- a/frontend/connection/src/SessionSocket.worker.test.ts
++++ b/frontend/connection/src/SessionSocket.worker.test.ts
+@@ -0,0 +1,252 @@
++import { afterEach, describe, expect, it, vi } from "vitest"
++
++import {
++  canShareMemory,
++  createSessionSocket,
++  POLL_WINDOW_MS,
++  WorkerSessionSocket,
++} from "./SessionSocket"
++import type { FromWorker, ToWorker } from "./SessionSocket.worker"
++import { allocateRing, RingProducer } from "./SessionSocketRing"
++
++/** The worker's end, driven by the test: records what the page sends and
++ * lets the test deliver frames by ring, by message, or both. */
++class FakeWorker {
++  sent: ToWorker[] = []
++  onmessage: ((event: MessageEvent<FromWorker>) => void) | null = null
++  onerror: ((event: ErrorEvent) => void) | null = null
++  terminated = false
++  postMessage(message: ToWorker): void {
++    this.sent.push(message)
++  }
++  terminate(): void {
++    this.terminated = true
++  }
++  emit(message: FromWorker): void {
++    this.onmessage?.({ data: message } as MessageEvent<FromWorker>)
++  }
++}
++
++function socketWithWorker(
++  ring: SharedArrayBuffer | null = allocateRing(4096)
++): {
++  socket: WorkerSessionSocket
++  worker: FakeWorker
++  frames: (() => void)[]
++  /** Runs the next animation frame the socket asked for. */
++  renderFrame: () => void
++  clock: { now: number }
++} {
++  const worker = new FakeWorker()
++  const frames: (() => void)[] = []
++  const clock = { now: 1000 }
++  const socket = new WorkerSessionSocket(
++    "ws://app/_blitnoi/session",
++    ["blitnoi.session.v1"],
++    {
++      createWorker: () => worker as unknown as Worker,
++      ring,
++      requestFrame: callback => {
++        frames.push(callback)
++      },
++      now: () => clock.now,
++    }
++  )
++  const renderFrame = (): void => {
++    const callback = frames.shift()
++    if (!callback) throw new Error("no frame was requested")
++    callback()
++  }
++  return { socket, worker, frames, renderFrame, clock }
++}
++
++const received = (socket: WorkerSessionSocket): number[][] => {
++  const data: number[][] = []
++  socket.addEventListener("message", event => {
++    data.push([...new Uint8Array((event as MessageEvent<ArrayBuffer>).data)])
++  })
++  return data
++}
++
++afterEach(() => {
++  delete window.__blitnoiCreateSessionSocket
++  WorkerSessionSocket.unavailable = false
++  vi.unstubAllGlobals()
++})
++
++describe("the worker-held session socket", () => {
++  it("opens through the worker and has the connection's surface", () => {
++    const { socket, worker } = socketWithWorker()
++    expect(worker.sent[0]).toMatchObject({
++      type: "open",
++      url: "ws://app/_blitnoi/session",
++      protocols: ["blitnoi.session.v1"],
++    })
++    expect(
++      (worker.sent[0] as { ring?: SharedArrayBuffer }).ring
++    ).toBeInstanceOf(SharedArrayBuffer)
++    expect(socket.readyState).toBe(0)
++    const opened = vi.fn()
++    socket.addEventListener("open", opened)
++    worker.emit({ type: "open" })
++    expect(socket.readyState).toBe(1)
++    expect(opened).toHaveBeenCalledTimes(1)
++    socket.send(new Uint8Array([1, 2, 3]))
++    expect(worker.sent[1]).toMatchObject({
++      type: "send",
++      bytes: new Uint8Array([1, 2, 3]),
++    })
++    socket.close(1000, "done")
++    expect(socket.readyState).toBe(2)
++    expect(worker.sent[2]).toEqual({
++      type: "close",
++      code: 1000,
++      reason: "done",
++    })
++    const closed = vi.fn()
++    socket.addEventListener("close", closed)
++    worker.emit({ type: "close", code: 1000, reason: "done", wasClean: true })
++    expect(socket.readyState).toBe(3)
++    expect(closed).toHaveBeenCalledTimes(1)
++    expect(worker.terminated).toBe(true)
++  })
++
++  it("copies the bytes it sends, so a pooled writer buffer is never moved", () => {
++    const { socket, worker } = socketWithWorker()
++    worker.emit({ type: "open" })
++    const pool = new Uint8Array(16)
++    const view = pool.subarray(4, 7)
++    view.set([7, 8, 9])
++    socket.send(view)
++    const sent = worker.sent[1] as { type: "send"; bytes: Uint8Array }
++    expect(sent.bytes.buffer).not.toBe(pool.buffer)
++    expect([...sent.bytes]).toEqual([7, 8, 9])
++  })
++
++  it("reads the ring at each frame after a send, then applies each frame once", () => {
++    const ring = allocateRing(4096)
++    const producer = new RingProducer(ring)
++    const { socket, worker, frames, renderFrame, clock } =
++      socketWithWorker(ring)
++    worker.emit({ type: "open" })
++    const data = received(socket)
++    socket.send(new Uint8Array([1]))
++    expect(frames).toHaveLength(1)
++    // The server's reply is in the ring before the frame is rendered.
++    producer.push(1, new Uint8Array([10]))
++    producer.push(2, new Uint8Array([20]))
++    renderFrame()
++    expect(data).toEqual([[10], [20]])
++    // The same frames posted as messages, held back by the browser until
++    // after the frame, change nothing.
++    worker.emit({ type: "message", seq: 1, data: new Uint8Array([10]).buffer })
++    worker.emit({ type: "message", seq: 2, data: new Uint8Array([20]).buffer })
++    expect(data).toEqual([[10], [20]])
++    // A frame the message brings first is applied, and its ring record is
++    // then dropped.
++    worker.emit({ type: "message", seq: 3, data: new Uint8Array([30]).buffer })
++    producer.push(3, new Uint8Array([30]))
++    producer.push(4, new Uint8Array([40]))
++    renderFrame()
++    expect(data).toEqual([[10], [20], [30], [40]])
++    // Polling stops once the page has been quiet for the window.
++    clock.now += POLL_WINDOW_MS + 1
++    renderFrame()
++    expect(frames).toHaveLength(0)
++    // And resumes with the next send.
++    socket.send(new Uint8Array([2]))
++    expect(frames).toHaveLength(1)
++  })
++
++  it("waits for a frame the ring skipped and applies the ring's later frames after it", () => {
++    const ring = allocateRing(4096)
++    const producer = new RingProducer(ring)
++    const { socket, worker, renderFrame } = socketWithWorker(ring)
++    worker.emit({ type: "open" })
++    const data = received(socket)
++    socket.send(new Uint8Array([1]))
++    expect(producer.push(1, new Uint8Array(3000))).toBe(false)
++    producer.push(2, new Uint8Array([20]))
++    renderFrame()
++    expect(data).toEqual([])
++    worker.emit({ type: "message", seq: 1, data: new Uint8Array(3000).buffer })
++    expect(data).toHaveLength(1)
++    renderFrame()
++    expect(data.map(d => d.length)).toEqual([3000, 1])
++  })
++
++  it("works by messages alone without a ring", () => {
++    const { socket, worker, frames } = socketWithWorker(null)
++    worker.emit({ type: "open" })
++    const data = received(socket)
++    socket.send(new Uint8Array([1]))
++    expect(frames).toHaveLength(0)
++    worker.emit({ type: "message", seq: 1, data: new Uint8Array([10]).buffer })
++    expect(data).toEqual([[10]])
++  })
++})
++
++describe("session socket selection with shared memory", () => {
++  it("uses the worker-held socket on a cross-origin isolated page", async () => {
++    vi.stubGlobal("crossOriginIsolated", true)
++    const worker = new FakeWorker()
++    vi.stubGlobal(
++      "Worker",
++      vi.fn(function () {
++        return worker
++      })
++    )
++    const constructor = vi.fn()
++    vi.stubGlobal("WebSocket", constructor)
++    expect(canShareMemory()).toBe(true)
++    const socket = await createSessionSocket("ws://app/_blitnoi/session", [
++      "blitnoi.session.v1",
++    ])
++    expect(socket).toBeInstanceOf(WorkerSessionSocket)
++    expect(constructor).not.toHaveBeenCalled()
++    expect(worker.sent[0]).toMatchObject({ type: "open" })
++  })
++
++  it("falls back to the browser's socket once a worker failed to load", async () => {
++    vi.stubGlobal("crossOriginIsolated", true)
++    const worker = new FakeWorker()
++    vi.stubGlobal(
++      "Worker",
++      vi.fn(function () {
++        return worker
++      })
++    )
++    const browserSocket = {} as WebSocket
++    const constructor = vi.fn(function () {
++      return browserSocket
++    })
++    vi.stubGlobal("WebSocket", constructor)
++    const first = (await createSessionSocket(
++      "ws://app/_blitnoi/session",
++      []
++    )) as WorkerSessionSocket
++    const failed = vi.fn()
++    first.addEventListener("error", failed)
++    worker.onerror?.({} as ErrorEvent)
++    expect(failed).toHaveBeenCalledTimes(1)
++    expect(first.readyState).toBe(3)
++    expect(worker.terminated).toBe(true)
++    expect(await createSessionSocket("ws://app/_blitnoi/session", [])).toBe(
++      browserSocket
++    )
++    expect(constructor).toHaveBeenCalledTimes(1)
++  })
++
++  it("uses the browser's socket when the page is not isolated", async () => {
++    vi.stubGlobal("crossOriginIsolated", false)
++    const socket = {} as WebSocket
++    const constructor = vi.fn(function () {
++      return socket
++    })
++    vi.stubGlobal("WebSocket", constructor)
++    expect(canShareMemory()).toBe(false)
++    expect(await createSessionSocket("ws://app/_blitnoi/session", [])).toBe(
++      socket
++    )
++  })
++})

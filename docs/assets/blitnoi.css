@@ -1,0 +1,109 @@
+/* Blitnoï's colors (charte graphique): violet #c783fc, navy #0d3159, cream #f9f7ed. */
+
+:root {
+  --bn-violet: #c783fc;
+  --bn-violet-deep: #7a3bbf; /* the violet, dark enough for text on cream */
+  --bn-navy: #0d3159;
+  --bn-navy-deep: #08213d;
+  --bn-cream: #f9f7ed;
+}
+
+/* Light: navy header, cream page, navy text, violet accents. */
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: var(--bn-navy);
+  --md-primary-fg-color--light: #1d4a7c;
+  --md-primary-fg-color--dark: var(--bn-navy-deep);
+  --md-primary-bg-color: var(--bn-cream);
+  --md-primary-bg-color--light: rgba(249, 247, 237, 0.7);
+  --md-accent-fg-color: var(--bn-violet-deep);
+  --md-accent-fg-color--transparent: rgba(199, 131, 252, 0.12);
+
+  --md-default-bg-color: var(--bn-cream);
+  --md-default-fg-color: rgba(13, 49, 89, 0.92);
+  --md-default-fg-color--light: rgba(13, 49, 89, 0.66);
+  --md-default-fg-color--lighter: rgba(13, 49, 89, 0.36);
+  --md-default-fg-color--lightest: rgba(13, 49, 89, 0.1);
+
+  --md-typeset-color: var(--bn-navy);
+  --md-typeset-a-color: var(--bn-violet-deep);
+  --md-code-bg-color: #f0ecdc;
+  --md-code-fg-color: #1b2f45;
+  --md-footer-bg-color: var(--bn-navy);
+  --md-footer-bg-color--dark: var(--bn-navy-deep);
+  --md-footer-fg-color: var(--bn-cream);
+}
+
+/* Dark: the page in navy, text in cream, links in violet. */
+[data-md-color-scheme="slate"] {
+  --md-hue: 212;
+  --md-primary-fg-color: var(--bn-navy-deep);
+  --md-primary-fg-color--light: var(--bn-navy);
+  --md-primary-fg-color--dark: #051629;
+  --md-primary-bg-color: var(--bn-cream);
+  --md-primary-bg-color--light: rgba(249, 247, 237, 0.7);
+  --md-accent-fg-color: var(--bn-violet);
+  --md-accent-fg-color--transparent: rgba(199, 131, 252, 0.16);
+
+  --md-default-bg-color: var(--bn-navy);
+  --md-default-bg-color--light: rgba(13, 49, 89, 0.54);
+  --md-default-bg-color--lighter: rgba(13, 49, 89, 0.26);
+  --md-default-bg-color--lightest: rgba(13, 49, 89, 0.07);
+  --md-default-fg-color: rgba(249, 247, 237, 0.9);
+  --md-default-fg-color--light: rgba(249, 247, 237, 0.66);
+  --md-default-fg-color--lighter: rgba(249, 247, 237, 0.36);
+  --md-default-fg-color--lightest: rgba(249, 247, 237, 0.1);
+
+  --md-typeset-color: var(--bn-cream);
+  --md-typeset-a-color: var(--bn-violet);
+  --md-code-bg-color: #0a2747;
+  --md-code-fg-color: #e9e4cf;
+  --md-footer-bg-color: var(--bn-navy-deep);
+  --md-footer-bg-color--dark: #051629;
+  --md-footer-fg-color: var(--bn-cream);
+  --md-typeset-table-color: rgba(249, 247, 237, 0.12);
+}
+
+/* Headings in the brand's navy, or cream in the dark. */
+.md-typeset h1,
+.md-typeset h2,
+.md-typeset h3 {
+  color: var(--md-typeset-color);
+  font-weight: 700;
+}
+
+/* The tabs: a violet underline on the one open. */
+.md-tabs__link--active,
+.md-tabs__item--active .md-tabs__link {
+  color: var(--bn-cream);
+  box-shadow: inset 0 -3px 0 var(--bn-violet);
+}
+
+/* The logo in the header, a little larger than an icon. */
+.md-header__button.md-logo img {
+  height: 1.6rem;
+  border-radius: 0.3rem;
+}
+
+/* Tables with a violet rule under the header. */
+.md-typeset table:not([class]) th {
+  border-bottom: 2px solid var(--bn-violet);
+}
+
+/* The home page: the animated logo, and the two guides. */
+.bn-hero {
+  margin: 0 0 1.5rem;
+  text-align: center;
+}
+.md-typeset .bn-hero-logo {
+  width: min(28rem, 90%);
+}
+.md-typeset h1:has(+ .bn-hero) {
+  display: none;
+}
+.md-typeset .grid.cards > ul > li {
+  border-color: var(--md-default-fg-color--lightest);
+  border-top: 4px solid var(--bn-violet);
+}
+.md-typeset .grid.cards > ul > li:hover {
+  border-color: var(--bn-violet);
+}

@@ -1,0 +1,123 @@
+# The failures of Streamlit's end-to-end tests that compat/run_playwright.py
+# expects, with their reasons. An entry names a test file, or a test of it
+# (`file_test.py::test_name`, every parameter of it). The runner reports an
+# entry whose tests ran and passed, so the list follows the fixes; review it
+# at each upgrade.
+
+[[expected]]
+reason = "The app imports Streamlit's internal modules, which Blitnoï does not have"
+tests = [
+    "st_dialog_test.py",
+    "main_menu_test.py",
+    "st_fragment_key_rerun_test.py",
+    "st_fragment_key_rerun_fast_reruns_disabled_test.py",
+    "lazy_loaded_modules_test.py",
+    "st_help_test.py",
+]
+
+[[expected]]
+reason = "The app needs packages that are not installed"
+tests = [
+    "custom_components/popular_components_test.py",
+    "custom_components/component_errors_test.py",
+]
+
+[[expected]]
+reason = "No Deploy button, which offers Streamlit Community Cloud (compatibility.md, the name)"
+tests = ["deploy_dialog_test.py"]
+
+[[expected]]
+reason = "The main menu names Blitnoï (extensions_policy.md, P-4)"
+tests = ["theming/custom_theme_fonts_test.py::test_custom_theme_main_menu"]
+
+[[expected]]
+reason = "The app names Blitnoï where it shows its engine: `blitnoi hello`'s welcome and the agent API's MCP server (extensions_policy.md, P-4)"
+tests = [
+    "hello_app_test.py::test_home_page",
+    "agent_api_interact_test.py::test_mcp_clients_drive_the_app_and_read_its_data",
+]
+
+[[expected]]
+reason = "Checks the qualified name of Streamlit's internal function behind st.components.v1.iframe"
+tests = ["st_components_v1_import_via_st_test.py::test_components_v1_was_imported_successfully"]
+
+[[expected]]
+reason = "Fails on stock Streamlit 1.66 in this environment too"
+tests = [
+    "st_plotly_chart_select_test.py::test_click_on_bar_chart_displays_a_df_and_double_click_resets_properly",
+]
+
+[[expected]]
+reason = "Known: a run blocked in a long call is not abandoned for a newer one, as runner.fastReruns does (speci_issue_8488.md)"
+tests = ["multipage_apps/mpa_basics_test.py::test_widget_state_reset_on_page_switch"]
+
+[[expected]]
+reason = "The test blocks developing-with-streamlit; Blitnoï installs its own skill, developing-with-blitnoi"
+tests = ["skills_install_callout_test.py::test_skills_install_callout_reports_a_failed_install"]
+
+# Where Blitnoï's session protocol differs from Streamlit's.
+
+[[expected]]
+reason = "The session protocol's socket is /_blitnoi/session (session-protocol.md)"
+tests = [
+    "web_server_test.py::test_websocket_connection_to_stream_endpoint",
+    "web_server_test.py::test_direct_websocket_connection_with_subprotocol",
+    "web_server_test.py::test_direct_websocket_with_session_id_in_subprotocol",
+]
+
+[[expected]]
+reason = "The session protocol batches its frames"
+tests = [
+    "basic_app_test.py::test_check_total_websocket_message_number_and_size",
+    "forward_msg_cache_test.py::test_check_total_websocket_message_number_and_size",
+]
+
+[[expected]]
+reason = "Media URLs carry the session's proof in their query string (session-protocol.md)"
+tests = [
+    "st_image_test.py::test_gif_image",
+    "st_image_test.py::test_image_formats",
+    "st_image_test.py::test_image_from_file_path",
+    "st_image_test.py::test_image_from_file_str",
+    "st_cache_data_test.py::test_st_audio_player_and_video_player",
+    "st_set_page_config_test.py::test_page_icon_with_local_icon",
+    "st_set_page_config_test.py::test_page_icon_with_local_icon_str",
+]
+
+[[expected]]
+reason = "A reload resumes the session and shows its page as it was, widget values included (session-protocol.md)"
+tests = [
+    "st_checkbox_test.py::test_checkbox_on_change_ignore",
+    "st_color_picker_test.py::test_color_picker_on_change_ignore",
+    "st_date_input_test.py::test_date_input_on_change_ignore",
+    "st_datetime_input_test.py::test_datetime_input_on_change_ignore",
+    "st_multiselect_test.py::test_multiselect_on_change_ignore",
+    "st_number_input_test.py::test_number_input_on_change_ignore",
+    "st_pagination_test.py::test_pagination_on_change_ignore",
+    "st_radio_test.py::test_radio_on_change_ignore",
+    "st_select_slider_test.py::test_select_slider_on_change_ignore",
+    "st_selectbox_test.py::test_selectbox_on_change_ignore",
+    "st_slider_test.py::test_slider_on_change_ignore",
+    "st_text_area_test.py::test_text_area_on_change_ignore",
+    "st_text_input_test.py::test_text_input_on_change_ignore",
+    "st_time_input_test.py::test_time_input_on_change_ignore",
+    "st_toggle_test.py::test_toggle_on_change_ignore",
+    "multipage_apps_v2/mpa_v2_basics_test.py::test_preserves_navigation_expansion_user_preference",
+    "st_app_advanced_test.py::test_on_script_error_handler",
+    # The startup toasts are effects of the first run, which a reload does
+    # not run again.
+    "st_toast_test.py::test_toast_adjusts_for_custom_theme",
+]
+
+[[expected]]
+reason = "A reconnection continues the run under way instead of running the script again (session-protocol.md)"
+tests = ["websocket_reconnects_test.py::test_reruns_script_when_interrupted_by_websocket_disconnect"]
+
+[[expected]]
+reason = "A slider's commit waits for the pointer's release, and the test presses keys with the button held (patch 0016)"
+tests = [
+    "st_slider_test.py::test_using_arrow_keys_on_slider_produces_correct_values",
+    "st_slider_test.py::test_slider_query_param_updates_url",
+    "st_select_slider_test.py::test_using_arrow_keys_on_select_slider_produces_correct_values",
+    "st_select_slider_test.py::test_select_slider_query_param_updates_url",
+]

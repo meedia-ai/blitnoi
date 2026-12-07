@@ -1,0 +1,632 @@
+[build-system]
+requires = ["maturin>=1.9,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "blitnoi"
+description = "Run Streamlit apps as they are written, on a Rust engine built for scale"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "THIRD-PARTY-LICENSES"]
+authors = [{ name = "Thomas Paviot", email = "tpaviot@meedia.ai" }]
+requires-python = ">=3.11"
+dynamic = ["version"]
+# Streamlit's own requirements that Blitnoï uses, with Streamlit's bounds, so
+# that an app finds the same packages installed as with Streamlit.
+dependencies = [
+    "altair>=5.0.0,<7,!=5.4.0,!=5.4.1",
+    "numpy>=1.25.0,<3",
+    "packaging>=20",
+    "pandas>=1.5.3,<4",
+    "pillow>=9.2.0,<14",
+    "pyarrow>=12.0.0,<27,!=25.0.0",
+]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering :: Visualization",
+]
+
+[project.urls]
+Homepage = "https://github.com/meedia-ai/blitnoi"
+Repository = "https://github.com/meedia-ai/blitnoi"
+Documentation = "https://github.com/meedia-ai/blitnoi/tree/main/docs"
+Issues = "https://github.com/meedia-ai/blitnoi/issues"
+Changelog = "https://github.com/meedia-ai/blitnoi/blob/main/CHANGELOG.md"
+
+[project.optional-dependencies]
+# `blitnoi.testing.v1.AppTest` reads the protocol with protobuf, as Streamlit's.
+# So do `blitnoi export` and `bn.ext.export.snapshot()`; nothing else needs it.
+testing = ["protobuf>=5.26.1", "typing-extensions>=4.10.0"]
+# Streamlit's agent API (`server.enableAgentApi`) reads the messages of its
+# sessions with protobuf, as Streamlit's does.
+agent = ["protobuf>=5.26.1"]
+# An `st.App` with routes or middleware runs on Starlette and uvicorn.
+app = ["starlette>=0.46.0,<2", "uvicorn>=0.30.0,<1", "httpx>=0.24.1", "websockets>=12.0.0,<18"]
+auth = ["Authlib>=1.3.2", "itsdangerous>=2.1.2,<3", "httpx>=0.24.1"]
+charts = ["matplotlib>=3.0.0", "graphviz>=0.19.0", "plotly>=4.0.0"]
+sql = ["SQLAlchemy>=2.0.0"]
+# `st.pdf` shows PDFs with Streamlit's streamlit-pdf component, as
+# `streamlit[pdf]` does. PDF and PNG exports render the page in a headless
+# Chromium, which `playwright install chromium` downloads; so `all` takes
+# the component alone (11832, Q8).
+pdf = ["streamlit-pdf>=1.0.0", "playwright>=1.55", "protobuf>=5.26.1"]
+# The xlsx export writes the page's tables with XlsxWriter, pure Python.
+xlsx = ["XlsxWriter>=3.0", "protobuf>=5.26.1"]
+# The app's own metrics on /_stcore/metrics (docs/specs/speci_issue_9159.md,
+# FR-10), and the traces of runs through OpenTelemetry, exported over OTLP
+# (FR-14). Left out of `all`, as `pdf` is: the operator picks them.
+metrics = ["prometheus-client>=0.20"]
+otel = ["opentelemetry-sdk>=1.25", "opentelemetry-exporter-otlp-proto-http>=1.25"]
+# JSON faster than the standard library's, for the texts that are Blitnoï's
+# own (`blitnoi/_json.py`). Not one of Streamlit's, and optional: orjson
+# refuses to build for free-threaded Python, and no marker tells that build
+# from the other, so `all`, which free-threaded Python must install, leaves
+# it out. On every other Python: `pip install "blitnoi[all,fast]"`.
+fast = ["orjson>=3.10"]
+all = ["blitnoi[testing,app,auth,charts,sql,xlsx]", "streamlit-pdf>=1.0.0"]
+
+[project.scripts]
+blitnoi = "blitnoi.cli:main"
+
+[dependency-groups]
+dev = [
+    "authlib>=1.3.2",
+    "graphviz>=0.21",
+    # An `st.App`'s server and `st.login`'s client, as the `app` and `auth`
+    # extras take it.
+    "httpx>=0.24.1",
+    "matplotlib>=3.10.9",
+    "maturin>=1.9,<2.0",
+    "mypy>=2.3",
+    # The `fast` extra, so that the tests run with it as a GIL install does.
+    "orjson>=3.10",
+    "plotly>=7.0.0",
+    "pylint>=3.3",
+    "pytest>=8",
+    # The gateway's example and its tests (docs/gateway.md).
+    "pyjwt[crypto]>=2.8",
+    # For the tests of st.connection.
+    "pyyaml>=6.0.3",
+    "ruff>=0.16.10",
+    "sqlalchemy>=2",
+    # Reference for the parity tests; same release as frontend/SOURCE.
+    "streamlit==1.68.0",
+    # The component `st.pdf` shows.
+    "streamlit-pdf>=2.0.1",
+    # A second type checker beside mypy; pinned by the lock, as its rules
+    # still move from a release to the next.
+    "ty>=1.2",
+    "websockets>=13",
+    # The xlsx export, and openpyxl to read its workbooks back in tests.
+    "xlsxwriter>=3.0",
+    "openpyxl>=3.1",
+    # Observability (docs/specs/speci_issue_9159.md): the app's metrics and
+    # the traces of runs.
+    "prometheus-client>=0.20",
+    "opentelemetry-sdk>=1.25",
+    "opentelemetry-exporter-otlp-proto-http>=1.25",
+]
+# Tools for bench/, on top of the dev group.
+bench = [
+    "httpx>=0.27",
+    "locust>=2.32",
+    "psutil>=6",
+    "py-spy>=0.4.2",
+    "reportlab>=4.2",
+    # What the apps of bench/corpus.toml import besides Streamlit.
+    "streamlit-pivot>=0.6",
+    "vega-datasets>=0.9",
+    "websocket-client>=1.8",
+]
+# Packages Streamlit's end-to-end apps use, for compat/run_e2e.py.
+compat = [
+    "faker>=37.0",
+    "lorem>=0.1.1",
+    "scikit-learn>=1.7",
+    "scipy>=1.15",
+    "seaborn>=0.13.2",
+    "sympy>=1.14.0",
+    "vega-datasets>=0.9.0",
+    "webvtt-py>=0.5.1",
+]
+# Popular packages of custom components, for compat/run_components.py.
+components = [
+    "folium",
+    "streamlit-aggrid",
+    "streamlit-antd-components",
+    "streamlit-authenticator",
+    "streamlit-autorefresh",
+    "streamlit-calendar",
+    "streamlit-cookies-controller",
+    "streamlit-drawable-canvas",
+    "streamlit-echarts",
+    "streamlit-elements",
+    "streamlit-extras",
+    "streamlit-folium",
+    "streamlit-image-select",
+    "streamlit-lottie",
+    "streamlit-mic-recorder",
+    "streamlit-navigation-bar",
+    "streamlit-option-menu",
+    "streamlit-shadcn-ui",
+    "streamlit-tags",
+    "streamlit-webrtc",
+]
+# The documentation site: `uv run --isolated --only-group docs mkdocs serve`.
+docs = [
+    "mkdocs-material>=9.8.1",
+]
+browser = [
+    "playwright>=1.55",
+]
+
+[tool.maturin]
+manifest-path = "crates/blitnoi-py/Cargo.toml"
+python-source = "python"
+module-name = "blitnoi._blitnoi"
+features = ["pyo3/extension-module"]
+# The frontend scripts/build-wheel.py copies into the package; git ignores it,
+# and so would maturin. The sdist the release workflow builds carries the
+# assets too, so that a wheel built from it serves the same frontend.
+include = [
+    { path = "python/blitnoi/_frontend_session/**/*", format = ["sdist", "wheel"] },
+    # The browser wheel (scripts/build-wasm-wheel.sh), for `blitnoi pack`.
+    { path = "python/blitnoi/_browser_assets/wheels/*.whl", format = ["sdist", "wheel"] },
+    # The launchers of `blitnoi bundle` (scripts/build-launcher.sh).
+    { path = "python/blitnoi/_bundle_assets/launch/*/*", format = ["sdist", "wheel"] },
+    # crates/blitnoi-server/build.rs hashes the frontend's pins and patches
+    # into the session build's identity: the sdist carries them.
+    { path = "frontend/SOURCE", format = "sdist" },
+    { path = "frontend/patches/**/*", format = "sdist" },
+]
+# The 3D viewer's sources: the wheel ships viewer.js, which
+# scripts/build-occ-viewer.py builds from them.
+exclude = [
+    { path = "python/blitnoi/ext/_occ_viewer/src/**/*", format = "wheel" },
+]
+
+[tool.uv]
+# Rebuild the extension on `uv run` / `uv sync` when Rust code changes.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "crates/**/Cargo.toml" },
+    { file = "crates/**/*.rs" },
+]
+
+[tool.ruff]
+# Generated by scripts/generate-python-proto.py, and Streamlit's own code
+# that scripts/sync-streamlit-hello.py and scripts/sync-streamlit-skills.py
+# copy.
+extend-exclude = ["python/blitnoi/proto", "python/blitnoi/hello", "python/blitnoi/_agents"]
+# Where the package lives: `import blitnoi` is first-party, sorted apart from
+# the libraries.
+src = ["python"]
+
+[tool.ruff.lint]
+# Every rule, as clippy's pedantic, nursery and restriction lints hold the
+# Rust side, less the ones below. Where the code departs from a rule on
+# purpose, a `# noqa` on the line says why. The preview rules are ruff's
+# nursery.
+select = ["ALL"]
+preview = true
+ignore = [
+    # The formatter decides commas, quotes, indentation and the width.
+    "COM", "Q", "W191", "E501", "ISC001",
+    # mypy checks the package's annotations (strict); the tests, tools and
+    # examples go without them.
+    "ANN",
+    # The docstrings of the public API come from Streamlit, at import time
+    # (blitnoi/_docs.py); the private modules document what is not obvious.
+    "D",
+    # No copyright header to a file: LICENSE and NOTICE say it.
+    "CPY",
+    # Streamlit's TODOs, in the modules adapted from it, and the comments
+    # that show the code an option stands for.
+    "FIX", "TD", "ERA",
+    # Streamlit's API, which Blitnoï mirrors, decides these: positional
+    # booleans, the parameters a command accepts and ignores, how many it
+    # takes, the builtins it names (`type`, `format`, `help`, `id`), the
+    # names of its exceptions; and its modules' size and branching.
+    "FBT", "ARG", "A002", "N818",
+    "PLR0904", "PLR0911", "PLR0912", "PLR0913", "PLR0914", "PLR0915",
+    "PLR0916", "PLR0917", "PLR1702", "C901",
+    # A module of the package reads another's private names: they are
+    # private to `blitnoi`, not to the module.
+    "SLF001",
+    # Imports inside a function keep `import blitnoi` fast and break the
+    # cycles between the modules of the package.
+    "PLC0415",
+    # Process-wide state: the config, the session store, the thread pools.
+    "PLW0603",
+    # The numbers a comparison reads are the ones the format or the protocol
+    # names, where they are, and a constant would only rename them.
+    "PLR2004",
+    # The message is written where the exception is raised.
+    "EM", "TRY003",
+    # The annotations name their types at run time: the commands read them,
+    # and an import under TYPE_CHECKING would only hide a cycle that the
+    # function-level imports already break.
+    "TC",
+    # A try in a loop costs nothing since Python 3.11.
+    "PERF203",
+    # The stub of the Rust extension documents what it describes.
+    "PYI021",
+    # pandas's own idioms, which these rules mistake: `.values` on a dict,
+    # `.iat` for one cell, `.pivot` and `.unstack` as the docs show them.
+    "PD009", "PD010", "PD011",
+    # Packages of scripts, which are run, not imported.
+    "INP",
+    # os.path keeps a path a str and its meaning: dirname("a") is "", where
+    # Path("a").parent is "."; abspath resolves "..", Path.absolute() does
+    # not. The rules on I/O (open, exists, stat, ...) stay.
+    "PTH100", "PTH109", "PTH111", "PTH117", "PTH118", "PTH119", "PTH120",
+    "PTH122",
+    # The same open() keeps reading an app's file as Streamlit does.
+    "FURB101",
+    # A `noqa` names the code pylint and the other tools know too.
+    "RUF105", "RUF201",
+    # The docstrings, as "D" above.
+    "DOC",
+    # The private names of the package, as SLF001.
+    "PLC2701",
+    # `blitnoi/__init__.py` is Streamlit's `st`: the namespace is its code.
+    "RUF067",
+    # Streamlit's API, which Blitnoï mirrors, makes them methods; and the
+    # overrides of a base class's.
+    "PLR6301",
+    # `== ""` tells the empty string from None, which `not` does not.
+    "PLC1901",
+    # The size of a try, as the size of a function above.
+    "PLW0717",
+    # Importing pickle or subprocess: S301 and S603 check the calls.
+    "S403", "S404",
+    # Messages and app sources are templates formatted later, with braces
+    # that are not f-string fields.
+    "RUF027",
+    # A tuple tests a value the app passes, which may not be hashable: a set
+    # would raise TypeError where the message says what is wrong.
+    "PLR6201",
+    # Consecutive appends read as the steps they are; a lambda names the key
+    # where it sorts; a generator reads as the call it makes.
+    "FURB113", "FURB118", "FURB140",
+    # A dunder named on purpose: a context entered without `with`, a class's
+    # method past an override, a reset by `__init__`.
+    "PLC2801",
+    # Classes with slots and keyword-only parameters, by design.
+    "B903",
+]
+# Rules the code follows where it can, without enforcing them: their `noqa`
+# comments say why a line departs from them, and stay.
+external = ["D400", "PLC0415", "A002", "PLW0603", "SLF001", "PLR2004", "PLR0913", "N818"]
+# The typography of the text the apps show: an en dash between numbers, a
+# multiplication sign between sizes, an apostrophe, an information sign.
+allowed-confusables = ["–", "×", "’", "ℹ"]
+
+[tool.ruff.lint.flake8-import-conventions]
+# ruff's conventional aliases, less `datetime as dt` (new in ruff 0.17): the
+# examples write `datetime.date(...)` as Streamlit's docs do, and the code
+# reads the same.
+aliases = { altair = "alt", holoviews = "hv", matplotlib = "mpl", "matplotlib.pyplot" = "plt", networkx = "nx", numpy = "np", "numpy.typing" = "npt", pandas = "pd", panel = "pn", "plotly.express" = "px", "plotly.graph_objects" = "go", polars = "pl", pyarrow = "pa", seaborn = "sns", "statsmodels.api" = "sm", tensorflow = "tf", tkinter = "tk", "xml.etree.ElementTree" = "ET" }
+
+[tool.ruff.lint.per-file-ignores]
+# Await at top level, which a Blitnoï entrypoint compiles (docs/async-apps.md).
+"examples/bn-ext/async_*.py" = ["F704", "PLE1142"]
+# The examples show times as the viewer's clock has them.
+"examples/**" = ["DTZ", "S", "T20"]
+# The tests assert, and the tests, benchmarks and tools start processes,
+# read local servers and name temporary paths of their own. The tests build
+# naive dates and times, as Streamlit's widgets take them, read local
+# servers from their async helpers, whose deadline is a parameter, and
+# parametrize defaults with getattr.
+# Their fixtures reset the process's state for every test, and their
+# floats are the exact values they set; their async fakes stand for
+# coroutines that need not await.
+"tests/**" = [
+    "S", "DTZ", "ASYNC109", "ASYNC210", "B008", "T20",
+    "pytest-fixture-autouse", "RUF069", "RUF029",
+    # The code under test reads the clock through the `time` module, so a
+    # test sets that clock, the one the code reads.
+    "shared-clock-mock",
+]
+# Streamlit's widgets, and their test wrappers, take and give naive dates
+# and times: the viewer's clock, as Streamlit has them.
+# The ISO 4217 codes read as the standard lists them, a line of codes split
+# on spaces, rather than one code to a line.
+"python/blitnoi/_cldr.py" = ["SIM905"]
+"python/blitnoi/_time_widgets.py" = ["DTZ"]
+"python/blitnoi/_widgets.py" = ["DTZ"]
+"python/blitnoi/_workbook.py" = ["DTZ"]
+"python/blitnoi/ext/i18n.py" = ["DTZ"]
+"python/blitnoi/testing/v1/element_tree.py" = ["DTZ"]
+"python/blitnoi/testing/v1/_serdes.py" = ["DTZ"]
+# The tools, benchmarks and examples report on standard output, as does the
+# command line. The benchmarks' async helpers take their deadline as a
+# parameter.
+"bench/**" = ["S", "T20", "ASYNC109"]
+"compat/**" = ["S", "T20", "ASYNC109"]
+"scripts/**" = ["S", "T20"]
+"docs/**" = ["T20"]
+# The command line's modules, whose output is what they print.
+"python/blitnoi/cli.py" = ["T20"]
+"python/blitnoi/_auth_cli.py" = ["T20"]
+"python/blitnoi/_cli_docs.py" = ["T20"]
+"python/blitnoi/_cli_init.py" = ["T20"]
+"python/blitnoi/_export.py" = ["T20"]
+"python/blitnoi/_skills.py" = ["T20"]
+
+[tool.mypy]
+files = ["python/blitnoi"]
+mypy_path = "python"
+# The protobuf modules, generated without stubs by
+# scripts/generate-python-proto.py, Streamlit's docstrings, config options
+# and their descriptions, which scripts/ write, and Streamlit's own demo and
+# skill, which scripts/ copy.
+exclude = [
+    "^python/blitnoi/proto/",
+    "^python/blitnoi/_streamlit_docstrings\\.py$",
+    "^python/blitnoi/_config_options\\.py$",
+    "^python/blitnoi/_config_descriptions\\.py$",
+    "^python/blitnoi/hello/",
+    "^python/blitnoi/_agents/",
+]
+# pandas, pyarrow, protobuf and the packages an app may bring ship no
+# stubs, or not in the dev group: their values are Any.
+ignore_missing_imports = true
+# Every strict check, and the errors that strict leaves off: a `type:
+# ignore` names the code it silences. Not warn_unreachable nor
+# redundant-expr: the commands check what an app passes them against their
+# annotations, since an app's script is not type-checked.
+strict = true
+enable_error_code = [
+    "ignore-without-code",
+    "possibly-undefined",
+    "truthy-bool",
+    "unused-awaitable",
+]
+
+[[tool.mypy.overrides]]
+# The classes of the protobuf modules are made at import, from descriptors
+# mypy cannot read: their messages are Any.
+module = ["blitnoi.proto.*"]
+follow_imports = "skip"
+
+[tool.ty.environment]
+python = ".venv"
+extra-paths = ["python"]
+
+[tool.ty.src]
+# The files mypy checks, for the same reasons ([tool.mypy]).
+include = ["python/blitnoi"]
+exclude = [
+    "python/blitnoi/proto/",
+    "python/blitnoi/_streamlit_docstrings.py",
+    "python/blitnoi/_config_options.py",
+    "python/blitnoi/_config_descriptions.py",
+    "python/blitnoi/hello/",
+    "python/blitnoi/_agents/",
+]
+
+[tool.ty.analysis]
+# The protobuf modules' classes are made at import, from descriptors: Any,
+# as mypy's follow_imports = "skip" makes them. So are the functions of
+# pyarrow.compute, which it makes from its registry.
+replace-imports-with-any = ["blitnoi.proto.**", "pyarrow.compute"]
+# Packages an app may bring, which the dev group does not install.
+allowed-unresolved-imports = [
+    "OCC.**",
+    "polars",
+    "pympler.**",
+    "snowflake.**",
+    "sympy",
+    "tensorflow.**",
+    "vega_datasets",
+    "yfinance",
+]
+
+[tool.ty.rules]
+# mypy, the reference, needs the casts ty finds redundant: a parameter
+# declared Any stays Any to mypy after an assignment, where ty narrows it.
+redundant-cast = "ignore"
+
+[tool.pylint.main]
+# Generated modules: the protobuf bindings, Streamlit's docstrings and the
+# config options are written by scripts/, not by hand.
+ignore-paths = [
+    "python/blitnoi/proto",
+    "python/blitnoi/_streamlit_docstrings.py",
+    "python/blitnoi/_config_options.py",
+    "python/blitnoi/_config_descriptions.py",
+    "python/blitnoi/hello",
+    "python/blitnoi/_agents",
+]
+# The stub of the Rust extension, which describes types rather than code.
+ignore-patterns = ["^.*\\.pyi$"]
+jobs = 0
+# The oldest Python the package supports, as requires-python says.
+py-version = "3.11"
+# The optional checkers, less the messages that "messages control" turns
+# off below.
+load-plugins = [
+    "pylint.extensions.bad_builtin",
+    "pylint.extensions.check_elif",
+    "pylint.extensions.code_style",
+    "pylint.extensions.comparison_placement",
+    "pylint.extensions.confusing_elif",
+    "pylint.extensions.consider_refactoring_into_while_condition",
+    "pylint.extensions.dict_init_mutate",
+    "pylint.extensions.dunder",
+    "pylint.extensions.eq_without_hash",
+    "pylint.extensions.for_any_all",
+    "pylint.extensions.overlapping_exceptions",
+    "pylint.extensions.redefined_loop_name",
+    "pylint.extensions.redefined_variable_type",
+    "pylint.extensions.set_membership",
+    "pylint.extensions.typing",
+]
+# Compiled modules, whose members pylint reads only by importing them.
+extension-pkg-allow-list = [
+    "blitnoi._blitnoi",
+    "orjson",
+    "pyarrow",
+    "pyarrow.compute",
+]
+# Properties of the module bn.ext.i18n, the session's locale and its
+# direction, which pylint cannot see; matched on the access as written,
+# `bn.ext.i18n.locale` or `i18n.locale`. The code flags of inspect, which it
+# copies from dis at import.
+generated-members = [
+    ".*i18n\\.(locale|direction|available_locales)$",
+    "^inspect\\.CO_[A-Z_]+$",
+]
+# The protobuf modules, which are not linted, and the packages an app may
+# bring that Blitnoï only imports when it finds them. The functions of
+# pyarrow.compute, which it generates at import. pythonocc-core, which the
+# 3D viewer needs, installs from conda-forge rather than the dev group.
+ignored-modules = [
+    "OCC",
+    "blitnoi.proto",
+    "streamlit.proto",
+    "pandas.util",
+    "polars",
+    "pyarrow.compute",
+    "snowflake",
+    "snowflake.connector",
+    "snowflake.snowpark",
+    "sympy",
+    "tensorflow",
+]
+# Classes whose members pylint misreads: an ElementList indexed by a number
+# gives an element, not the ElementList its slices give; wave.open(mode="wb")
+# gives a Wave_write; PreparedChart fills its __slots__ with setattr. The
+# first four are pylint's defaults.
+ignored-classes = [
+    "optparse.Values",
+    "thread._local",
+    "_thread._local",
+    "argparse.Namespace",
+    "ElementList",
+    "PreparedChart",
+    "Wave_read",
+]
+
+[tool.pylint.format]
+# The width ruff formats to.
+max-line-length = 88
+
+[tool.pylint.basic]
+# Module-level names that `global` rebinds are variables, not constants, and
+# pylint takes every module-level assignment for a constant.
+const-naming-style = "any"
+# The column factories of st.column_config keep Streamlit's names; an
+# UPPER_CASE name is a constant wherever pylint files it; a test server
+# answers through BaseHTTPRequestHandler's do_GET and do_POST.
+# The scripts of scripts/ are run, never imported, and hyphenated.
+module-rgx = "^[a-z_][a-z0-9_-]*$"
+good-names-rgxs = [
+    "^([A-Z][A-Za-z]*)?Column$",
+    "^_?[A-Z][A-Z0-9_]*$",
+    "^do_[A-Z]+$",
+]
+
+[tool.pylint."messages control"]
+disable = [
+    # Streamlit's API, which Blitnoï mirrors, decides these: the names of the
+    # parameters (`type`, `format`, `help`, `input`, `filter`, `id`), how many
+    # a command takes, and the ones a command accepts and ignores.
+    "redefined-builtin",
+    "too-many-arguments",
+    "too-many-positional-arguments",
+    "unused-argument",
+    # Size, which Streamlit's modules and commands decide as well, as ruff's
+    # PLR0916 and its siblings above.
+    "too-few-public-methods",
+    "too-many-boolean-expressions",
+    "too-many-branches",
+    "too-many-instance-attributes",
+    "too-many-lines",
+    "too-many-locals",
+    "too-many-nested-blocks",
+    "too-many-public-methods",
+    "too-many-return-statements",
+    "too-many-statements",
+    # The docstrings of the public API come from Streamlit, at import time
+    # (blitnoi/_docs.py); the private modules document what is not obvious.
+    "missing-class-docstring",
+    "missing-function-docstring",
+    "missing-module-docstring",
+    # Imports inside a function keep `import blitnoi` fast and break the cycles
+    # between the modules of the package; the ones of `blitnoi/__init__.py` are
+    # ordered so that the namespace builds, and `_docs` runs last.
+    "import-outside-toplevel",
+    "cyclic-import",
+    "wrong-import-position",
+    # An optional dependency, imported to find out whether it is installed.
+    "unused-import",
+    # A module of the package reads another's private names: they are private
+    # to `blitnoi`, not to the module, and `_` marks what apps must not touch.
+    "protected-access",
+    # A run must survive whatever an app, a component or a backend raises;
+    # `# noqa: BLE001` marks each place, with the reason.
+    "broad-exception-caught",
+    # Process-wide state: the config, the session store, the thread pools.
+    "global-statement",
+    # Exact types, on purpose: AST nodes, `bool` against `int`, and the
+    # DataFrame subclasses that render themselves.
+    "unidiomatic-typecheck",
+    # Long-lived resources, closed by their owner: a detached browser process,
+    # a pooled executor, a lazily opened upload, the temporary directory of
+    # AppTest.
+    "consider-using-with",
+    # The attributes an element tree fills as it builds itself.
+    "attribute-defined-outside-init",
+    # The commands that mirror one another repeat Streamlit's code.
+    "duplicate-code",
+    # Streamlit's own, in the modules adapted from it.
+    "fixme",
+    # Compiling and running a script is what `blitnoi run` does.
+    "eval-used",
+    "exec-used",
+    # A local named after what it holds, where the module has a function or a
+    # singleton of that name: a `user_key` argument, a `store()` call.
+    "redefined-outer-name",
+    # `from blitnoi import config as config` re-exports config (PEP 484).
+    "useless-import-alias",
+    # A set built to drop the duplicates, then iterated in order.
+    "use-sequence-for-iteration",
+    # `__init__()` called again to empty an object in place, and `__enter__()`
+    # on a patch that outlives the call that makes it.
+    "unnecessary-dunder-call",
+    # ruff formats to 88 columns and leaves what it cannot split; the width
+    # counted here includes the `# noqa` and `# type: ignore` that follow.
+    "line-too-long",
+    # In the tests: the expression under test is the statement, inside a
+    # `with pytest.raises(...)`, where `# noqa: B018` marks it.
+    "pointless-statement",
+    # In the tests: `assert x == {}` asserts the type as well as the
+    # emptiness, which `assert not x` would not.
+    "use-implicit-booleaness-not-comparison",
+    # A lambda bound to a name where a def would be picklable by that name,
+    # which is what the test is about; `# noqa: E731` marks them.
+    "unnecessary-lambda-assignment",
+    # Await at top level, which a Blitnoï entrypoint compiles
+    # (docs/async-apps.md), as [tool.ruff.lint.per-file-ignores] says.
+    "await-outside-async",
+    # Of the optional checkers: walrus operators, ternaries and flat elifs
+    # where the code reads better as it is; the classes a tuple or a dict
+    # would become.
+    "consider-using-assignment-expr",
+    "confusing-consecutive-elif",
+    "consider-using-namedtuple-or-dataclass",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

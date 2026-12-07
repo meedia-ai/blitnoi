@@ -1,0 +1,43 @@
+# Alerts on Blitnoï's run metrics (docs/observability.md).
+
+groups:
+  - name: blitnoi
+    rules:
+      # Runs wait for their turn: the replica needs another core, or the app
+      # another replica. The threshold is half of blitnoi.overload.maxWait
+      # (here 1 s), so the alert fires before the server turns viewers away.
+      - alert: BlitnoiRunsWaitForTheirTurn
+        expr: |
+          histogram_quantile(0.95,
+            sum by (instance, le) (rate(blitnoi_run_wait_seconds_bucket[5m]))
+          ) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Runs on {{ $labels.instance }} wait {{ $value | humanizeDuration }} for their turn (p95)"
+          description: "Add a replica or cores before blitnoi.overload.maxWait turns new sessions away."
+
+      # The process nears its container's memory limit. Set the limit here,
+      # in bytes: 2 GiB.
+      - alert: BlitnoiMemoryNearLimit
+        expr: process_resident_memory_bytes{job="blitnoi"} > 0.85 * 2147483648
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }} uses {{ $value | humanize1024 }}B of its 2 GiB"
+          description: "Look at cache_memory_bytes and blitnoi_cache_entries for the caches that grow."
+
+      # More than 5% of the runs end with an error the viewer sees.
+      - alert: BlitnoiRunsFail
+        expr: |
+          sum by (instance) (rate(blitnoi_runs_total{status=~"error|compile_error"}[5m]))
+            / sum by (instance) (rate(blitnoi_runs_total[5m]))
+          > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the runs on {{ $labels.instance }} fail"
+          description: "The page label of blitnoi_runs_total tells which page; the traces tell why."
