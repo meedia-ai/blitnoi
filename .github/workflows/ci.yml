@@ -32,8 +32,8 @@ jobs:
     name: Rust
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       # Without a name, rustup installs the toolchain of rust-toolchain.toml,
@@ -54,7 +54,7 @@ jobs:
     name: Lint
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.13"
@@ -76,13 +76,13 @@ jobs:
     name: Frontend
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - id: node
         run: echo "version=$(sed -n 's/^NODE_VERSION=//p' frontend/SOURCE)" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ steps.node.outputs.version }}
       # The patches apply to Streamlit's sources; viewer.js is what its
@@ -91,7 +91,7 @@ jobs:
       - run: python scripts/build-occ-viewer.py --check
       # The frontend takes minutes to build: kept while its sources, patches
       # and protocol stay the same.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: session-frontend
         with:
           path: frontend/build-session
@@ -99,7 +99,7 @@ jobs:
       - if: steps.session-frontend.outputs.cache-hit != 'true'
         run: python scripts/build-session-frontend.py
       # The test jobs serve it.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: session-frontend
           path: frontend/build-session
@@ -121,7 +121,7 @@ jobs:
           - { os: { name: macOS, runner: macos-15 }, python: "3.13" }
           - { os: { name: Windows, runner: windows-2025 }, python: "3.13" }
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: ${{ matrix.python }}
@@ -132,7 +132,7 @@ jobs:
           key: python-${{ matrix.python }}
       # Builds the extension in release mode, as `uv sync` does locally.
       - run: uv sync
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: session-frontend
           path: frontend/build-session
@@ -144,10 +144,10 @@ jobs:
     needs: frontend
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       # The released 3.15.0t, which the extension's API needs: not a
       # pre-release an older uv may offer.
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         id: python
         with:
           python-version: "3.15t"
@@ -169,7 +169,7 @@ jobs:
           uv pip install -r "$RUNNER_TEMP/requirements.txt"
           uv pip install -e ".[testing,auth]"
           .venv/bin/python -c "import sys; from blitnoi import _blitnoi; assert not sys._is_gil_enabled() and not _blitnoi.DEBUG_BUILD"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: session-frontend
           path: frontend/build-session
@@ -180,14 +180,14 @@ jobs:
     needs: frontend
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
         with:
           python-version: "3.13"
           enable-cache: true
       - id: node
         run: echo "version=$(sed -n 's/^NODE_VERSION=//p' frontend/SOURCE)" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ steps.node.outputs.version }}
       - run: rustup toolchain install
@@ -196,7 +196,7 @@ jobs:
           key: python-3.13
       - run: uv sync --group browser
       - run: uv run playwright install --with-deps chromium
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: session-frontend
           path: frontend/build-session

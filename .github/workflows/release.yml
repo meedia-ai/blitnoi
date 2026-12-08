@@ -40,7 +40,7 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       rust: ${{ steps.version.outputs.rust }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - id: version
         name: The tag names the workspace's version
         run: |
@@ -57,13 +57,13 @@ jobs:
     name: Frontends
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - id: node
         run: echo "version=$(sed -n 's/^NODE_VERSION=//p' frontend/SOURCE)" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ steps.node.outputs.version }}
       - run: python scripts/build-session-frontend.py
@@ -71,7 +71,7 @@ jobs:
         run: |
           mkdir -p assets/python/blitnoi
           cp -r frontend/build-session assets/python/blitnoi/_frontend_session
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: assets-frontends
           path: assets/
@@ -81,7 +81,7 @@ jobs:
     name: Launchers
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       # The toolchain of rust-toolchain.toml, with its musl target.
       - run: rustup toolchain install
       - run: sudo apt-get install --no-install-recommends -y musl-tools
@@ -92,7 +92,7 @@ jobs:
         run: |
           mkdir -p assets/python/blitnoi
           cp -r python/blitnoi/_bundle_assets assets/python/blitnoi/
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: assets-launchers
           path: assets/
@@ -102,8 +102,8 @@ jobs:
     name: Browser wheel
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.14"
       # The toolchain of rust-toolchain.toml, with its Emscripten target.
@@ -120,7 +120,7 @@ jobs:
         run: |
           mkdir -p assets/python/blitnoi/_browser_assets
           cp -r python/blitnoi/_browser_assets/wheels assets/python/blitnoi/_browser_assets/
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: assets-browser-wheel
           path: assets/
@@ -143,13 +143,13 @@ jobs:
           - { name: windows-x86_64, runner: windows-2025 }
         python: ["3.11", "3.12", "3.13", "3.14", "3.15", "3.14t", "3.15t"]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v6
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: assets-*
           merge-multiple: true
           path: .
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         id: python
         with:
           python-version: ${{ matrix.python }}
@@ -174,7 +174,7 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then bin="$RUNNER_TEMP/smoke/Scripts"; else bin="$RUNNER_TEMP/smoke/bin"; fi
           "$bin/python" -m pip install dist/*.whl
           cd "$RUNNER_TEMP" && "$bin/python" "$GITHUB_WORKSPACE/scripts/smoke-wheel.py"
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: wheel-${{ matrix.platform.name }}-${{ matrix.python }}
           path: dist/*.whl
@@ -185,10 +185,10 @@ jobs:
     needs: [version, frontends, launchers, browser-wheel]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       # The sdist carries the assets too: a wheel built from it serves the
       # same frontend as the published wheels.
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@v8
         with:
           pattern: assets-*
           merge-multiple: true
@@ -203,7 +203,7 @@ jobs:
           for path in python/blitnoi/_frontend_session/index.html frontend/SOURCE; do
             grep -q "/$path\$" "$RUNNER_TEMP/contents" || { echo "::error::the sdist has no $path"; exit 1; }
           done
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: sdist
           path: dist/*.tar.gz
@@ -220,7 +220,7 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@v8
         with:
           pattern: "{wheel-*,sdist}"
           merge-multiple: true
@@ -235,8 +235,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v6
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           pattern: "{wheel-*,sdist}"
           merge-multiple: true
