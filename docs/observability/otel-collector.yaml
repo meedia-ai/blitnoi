@@ -1,0 +1,40 @@
+# An OpenTelemetry Collector for Blitnoï (docs/observability.md): it scrapes
+# the metrics endpoint, receives the traces over OTLP, and sends both on.
+# Point the app at it with OTEL_EXPORTER_OTLP_ENDPOINT=http://collector:4318.
+
+receivers:
+  prometheus:
+    config:
+      scrape_configs:
+        - job_name: blitnoi
+          scrape_interval: 15s
+          metrics_path: /_stcore/metrics
+          authorization:
+            type: Bearer
+            credentials_file: /etc/otelcol/blitnoi-metrics-token
+          static_configs:
+            - targets: [blitnoi:8501]
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  batch: {}
+
+exporters:
+  # Any OTLP backend: Tempo, Jaeger, Honeycomb, Datadog, Grafana Cloud.
+  otlphttp:
+    endpoint: https://otlp.example.com
+  debug: {}
+
+service:
+  pipelines:
+    metrics:
+      receivers: [prometheus]
+      processors: [batch]
+      exporters: [otlphttp]
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlphttp]

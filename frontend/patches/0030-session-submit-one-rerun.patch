@@ -1,0 +1,136 @@
+--- a/frontend/lib/src/util/InteractionTasks.test.ts
++++ b/frontend/lib/src/util/InteractionTasks.test.ts
+@@ -74,6 +74,47 @@
+     })
+   })
+ 
++  it("settles work a submit button's click posts after the form's submit", () => {
++    // A component's trigger on the click and its state on the submit are
++    // one rerun, as they are behind a task boundary.
++    document.body.innerHTML = '<form><button type="submit">Go</button></form>'
++    const form = document.querySelector("form") as HTMLFormElement
++    const button = document.querySelector("button") as HTMLButtonElement
++    const order: string[] = []
++    form.addEventListener("submit", event => {
++      event.preventDefault()
++      order.push("submit")
++      postTask(() => order.push("state"))
++    })
++    button.addEventListener("click", () => {
++      postTask(() => order.push("trigger"))
++    })
++    button.click()
++    expect(order).toEqual(["submit", "trigger", "state"])
++    document.body.innerHTML = ""
++  })
++
++  it("settles a submit button's work in the next task when nothing is submitted", async () => {
++    document.body.innerHTML = '<form><button type="submit">Go</button></form>'
++    const button = document.querySelector("button") as HTMLButtonElement
++    const order: string[] = []
++    button.addEventListener("click", event => {
++      event.preventDefault()
++      postTask(() => order.push("trigger"))
++    })
++    button.click()
++    await Promise.resolve()
++    expect(order).toEqual([])
++    await waitFor(() => {
++      expect(order).toEqual(["trigger"])
++    })
++    // Later work is no longer held.
++    postTask(() => order.push("later"))
++    await Promise.resolve()
++    expect(order).toEqual(["trigger", "later"])
++    document.body.innerHTML = ""
++  })
++
+   it("keeps a task boundary for deferred work", async () => {
+     const order: string[] = []
+     postDeferredTask(() => order.push("deferred"))
+--- a/frontend/lib/src/util/InteractionTasks.ts
++++ b/frontend/lib/src/util/InteractionTasks.ts
+@@ -15,6 +15,12 @@
+  * posted as an `interaction` (a drag's preview) waits for the release even
+  * when other work settles first. `postDeferredTask` keeps the task boundary,
+  * for work that must see every message of the current task first.
++ *
++ * A click on a form's submit button submits the form after the click's
++ * handlers, in the same task: work posted by the click waits for the submit
++ * event's handlers (a component's trigger on the click and its state on the
++ * submit are one rerun, as they are behind a task boundary), or for the next
++ * task when the form is not submitted.
+  */
+ type Task = () => void
+ const queued = new Set<Task>()
+@@ -27,6 +33,8 @@
+ let deferredScheduled = false
+ let settling = false
+ let channel: MessageChannel | undefined
++/** The form a click is about to submit, until its submit event ends. */
++let submitting: HTMLFormElement | undefined
+ 
+ function run(batch: Set<Task>): void {
+   const tasks = Array.from(batch)
+@@ -44,9 +52,27 @@
+  * task that follows the release. */
+ function settle(): void {
+   settling = false
++  if (submitting) {
++    submitting.removeEventListener("submit", settle)
++    submitting = undefined
++  }
+   if (!pointers.size) run(held)
+ }
+ 
++/** The form that the click's default action submits, if any. */
++function submittedForm(event: Event): HTMLFormElement | undefined {
++  for (const node of event.composedPath()) {
++    if (
++      (node instanceof HTMLButtonElement && node.type === "submit") ||
++      (node instanceof HTMLInputElement &&
++        (node.type === "submit" || node.type === "image"))
++    )
++      return node.form ?? undefined
++    if (node instanceof HTMLFormElement) return undefined
++  }
++  return undefined
++}
++
+ function scheduleSettle(): void {
+   if (settling) return
+   settling = true
+@@ -74,16 +100,30 @@
+   globalThis.addEventListener("blur", () => {
+     release()
+   })
++  document.addEventListener(
++    "click",
++    event => {
++      const form = submittedForm(event)
++      if (!form || form === submitting) return
++      submitting?.removeEventListener("submit", settle)
++      submitting = form
++      // After the handlers the page gave the form before this click.
++      form.addEventListener("submit", settle, { once: true })
++      // The form may not be submitted (invalid, or the click cancelled).
++      scheduleSettle()
++    },
++    true
++  )
+   // After the click's own handlers: the window is the last to hear it.
+   globalThis.addEventListener("click", () => {
+-    if (held.size) settle()
++    if (held.size && !submitting) settle()
+   })
+ }
+ 
+ export function postTask(task: Task, interaction = false): void {
+   listen()
+-  if (pointers.size) {
+-    if (interaction) gestures.add(task)
++  if (pointers.size || submitting) {
++    if (interaction && pointers.size) gestures.add(task)
+     else {
+       held.add(task)
+       scheduleSettle()

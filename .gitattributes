@@ -1,0 +1,4 @@
+# The same bytes in every checkout: a Windows one would otherwise turn the
+# ends of line into CRLF, in the files a wheel ships and in the ones the
+# tests compare.
+* text=auto eol=lf

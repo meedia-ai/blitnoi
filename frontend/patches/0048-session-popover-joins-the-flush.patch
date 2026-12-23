@@ -1,0 +1,137 @@
+--- a/frontend/lib/src/hooks/useTimeout.tsx
++++ b/frontend/lib/src/hooks/useTimeout.tsx
+@@ -16,6 +16,8 @@
+ 
+ import { useCallback, useEffect, useRef } from "react"
+ 
++import { cancelTask, joinNextTask } from "~lib/util/InteractionTasks"
++
+ type UseTimeoutReturn = {
+   clear: () => void
+   restart: (timeoutMsOverride?: number | null) => void
+@@ -68,11 +70,17 @@ function useTimeout(
+     timeoutMsRef.current = timeoutMs
+   }, [timeoutMs])
+ 
++  const fireRef = useRef<(() => void) | null>(null)
++
+   const clear = useCallback((): void => {
+     if (timeoutRef.current) {
+       clearTimeout(timeoutRef.current)
+       timeoutRef.current = null
+     }
++    if (fireRef.current) {
++      cancelTask(fireRef.current)
++      fireRef.current = null
++    }
+   }, [])
+ 
+   const setupTimeout = useCallback(
+@@ -82,7 +90,18 @@ function useTimeout(
+         timeoutMsOverride === undefined
+           ? timeoutMsRef.current
+           : timeoutMsOverride
+-      if (ms !== null) {
++      if (ms === 0) {
++        // A timer of no delay follows the event's handlers; a rerun they ask
++        // for leaves before it could run, and takes the callback along.
++        const fire = (): void => {
++          clear()
++          callbackRef.current()
++        }
++        fireRef.current = fire
++        joinNextTask(fire)
++        // eslint-disable-next-line no-restricted-globals -- This hook is the centralized wrapper around setTimeout.
++        timeoutRef.current = setTimeout(fire, 0)
++      } else if (ms !== null) {
+         // eslint-disable-next-line no-restricted-globals -- This hook is the centralized wrapper around setTimeout.
+         timeoutRef.current = setTimeout(() => {
+           callbackRef.current()
+--- a/frontend/lib/src/util/InteractionTasks.test.ts
++++ b/frontend/lib/src/util/InteractionTasks.test.ts
+@@ -1,6 +1,11 @@
+ import { waitFor } from "@testing-library/react"
+ 
+-import { cancelTask, postDeferredTask, postTask } from "./InteractionTasks"
++import {
++  cancelTask,
++  joinNextTask,
++  postDeferredTask,
++  postTask,
++} from "./InteractionTasks"
+ 
+ const pointer = (type: string): void => {
+   const event = new Event(type)
+@@ -115,6 +120,23 @@ describe("interaction tasks", () => {
+     document.body.innerHTML = ""
+   })
+ 
++  it("runs what joins the next task before it, once, unless cancelled", async () => {
++    const order: string[] = []
++    const cancelled = vi.fn()
++    joinNextTask(() => order.push("joined"))
++    joinNextTask(cancelled)
++    cancelTask(cancelled)
++    await Promise.resolve()
++    expect(order).toEqual([])
++    postTask(() => order.push("posted"))
++    await Promise.resolve()
++    expect(order).toEqual(["joined", "posted"])
++    postTask(() => order.push("later"))
++    await Promise.resolve()
++    expect(order).toEqual(["joined", "posted", "later"])
++    expect(cancelled).not.toHaveBeenCalled()
++  })
++
+   it("keeps a task boundary for deferred work", async () => {
+     const order: string[] = []
+     postDeferredTask(() => order.push("deferred"))
+--- a/frontend/lib/src/util/InteractionTasks.ts
++++ b/frontend/lib/src/util/InteractionTasks.ts
+@@ -27,6 +27,7 @@ const queued = new Set<Task>()
+ const held = new Set<Task>()
+ const deferred = new Set<Task>()
+ const gestures = new Set<Task>()
++const joining = new Set<Task>()
+ const pointers = new Set<number>()
+ let listening = false
+ let scheduled = false
+@@ -37,7 +38,8 @@ let channel: MessageChannel | undefined
+ let submitting: HTMLFormElement | undefined
+ 
+ function run(batch: Set<Task>): void {
+-  const tasks = Array.from(batch)
++  const tasks = [...joining, ...batch]
++  joining.clear()
+   batch.clear()
+   for (const task of tasks) {
+     try {
+@@ -84,7 +86,10 @@ function listen(): void {
+   listening = true
+   document.addEventListener(
+     "pointerdown",
+-    event => pointers.add(event.pointerId),
++    event => {
++      // A synthetic event without a pointer has no release to wait for.
++      if (typeof event.pointerId === "number") pointers.add(event.pointerId)
++    },
+     true
+   )
+   const release = (event?: PointerEvent): void => {
+@@ -157,7 +162,16 @@ export function postDeferredTask(task: Task): void {
+   channel.port2.postMessage(0)
+ }
+ 
++/** Runs `task` before the next posted work, whose rerun it joins. For what
++ * waits a timer of no delay to follow the event's handlers, as a popover's
++ * close waits for the widget clicked outside it: that work no longer waits
++ * for the timer. The caller keeps the timer, for when nothing is posted. */
++export function joinNextTask(task: Task): void {
++  joining.add(task)
++}
++
+ export function cancelTask(task: Task): void {
++  joining.delete(task)
+   gestures.delete(task)
+   held.delete(task)
+   queued.delete(task)

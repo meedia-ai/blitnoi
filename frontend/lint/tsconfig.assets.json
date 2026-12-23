@@ -1,0 +1,25 @@
+{
+  // Type-checks the JavaScript Blitnoï ships outside the Streamlit frontend,
+  // from its JSDoc. The three environments (page, workers, Node) each have
+  // their own program, since the DOM and WebWorker libraries conflict;
+  // scripts/lint-frontend.py points typeRoots at the prepared tree.
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "useUnknownInCatchVariables": true,
+    "target": "es2022",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "moduleDetection": "force",
+    "skipLibCheck": true,
+    "types": []
+  }
+}

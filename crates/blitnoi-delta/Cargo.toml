@@ -1,0 +1,23 @@
+[package]
+name = "blitnoi-delta"
+description = "Bounded replicated session state, diffing and recovery for Blitnoï"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+blitnoi-proto.workspace = true
+blake3.workspace = true
+bytes.workspace = true
+prost.workspace = true
+xxhash-rust.workspace = true
+
+[[bench]]
+name = "rerun_cost"
+harness = false
+
+[lints]
+workspace = true

@@ -1,0 +1,133 @@
+--- a/frontend/connection/src/SessionTransport.test.ts
++++ b/frontend/connection/src/SessionTransport.test.ts
+@@ -457,6 +457,16 @@
+   expect(outcome?.code).toBe("expired")
+ })
+ 
++it("asks the server to close the connection for the debug disconnect", async () => {
++  const { client, sent } = setup()
++  await client.receive(welcome())
++  client.send({ debugDisconnectWebsocket: true })
++  const command = sent.flatMap(value => value.command ?? []).at(-1)
++  expect(command?.debugDisconnect).toBe(true)
++  expect(command?.rerun).toBeFalsy()
++  client.close()
++})
++
+ it("reports a refusal that answers Hello before any welcome", async () => {
+   const { client, callbacks } = setup()
+   await client.receive(
+@@ -547,6 +557,60 @@
+     negotiated.client.close()
+   })
+ 
++  it("sends the full state behind an unfinished rerun", async () => {
++    // The first rerun replaces the server's widgets when it starts: a patch
++    // against the same base would be stale, and its resend would run after
++    // the reruns sent behind it.
++    const { client, sent } = await replicated(["widget_patch"])
++    const age = (value: number): void => {
++      client.send({
++        rerunScript: {
++          widgetStates: {
++            widgets: widgets.map((widget, index) =>
++              index === 1 ? { id: "age", intValue: value } : widget
++            ),
++          },
++        },
++      })
++    }
++    age(31)
++    age(32)
++    const commands = sent.flatMap(value => value.command ?? [])
++    expect(commands[0]?.widgetPatch).toBeTruthy()
++    expect(commands[1]?.widgetPatch).toBeFalsy()
++    expect(
++      Number(commands[1]?.rerun?.widgetStates?.widgets?.at(1)?.intValue)
++    ).toBe(32)
++    // Once it completed, patches resume.
++    await client.receive(
++      frame({
++        connectionGeneration: 1,
++        outcome: {
++          clientInstanceId: "client",
++          seq: 1,
++          deliverySeq: 1,
++          status: protocol.CommandOutcome.Status.COMPLETED,
++        },
++      })
++    )
++    await client.receive(
++      frame({
++        connectionGeneration: 1,
++        outcome: {
++          clientInstanceId: "client",
++          seq: 2,
++          deliverySeq: 2,
++          status: protocol.CommandOutcome.Status.SUPERSEDED,
++        },
++      })
++    )
++    age(33)
++    expect(
++      sent.flatMap(value => value.command ?? []).at(-1)?.widgetPatch
++    ).toBeTruthy()
++    client.close()
++  })
++
+   it("resends the full state under a new sequence when the base is stale", async () => {
+     const { client, sent, callbacks } = await replicated(["widget_patch"])
+     const changed = widgets.map((widget, index) =>
+--- a/frontend/connection/src/SessionTransport.ts
++++ b/frontend/connection/src/SessionTransport.ts
+@@ -130,7 +130,12 @@
+   private outcomeHandled = 0
+   private readonly commands = new Map<
+     number,
+-    { bytes: Uint8Array; at: number; full: BackMsg.$Properties | undefined }
++    {
++      bytes: Uint8Array
++      at: number
++      full: BackMsg.$Properties | undefined
++      rerun: boolean
++    }
+   >()
+   private commandBytes = 0
+   private resynchronizations = 0
+@@ -544,6 +549,12 @@
+     const base = this.state.widgets?.widgets
+     if (!this.widgetPatches || !widgets || !base || !this.state.revision.epoch)
+       return undefined
++    // An earlier rerun still unfinished replaces the server's widgets when it
++    // starts, which makes a patch against this base stale: resent as full
++    // state after its rejection, it would run after interactions sent later
++    // and undo them. Behind an unfinished rerun the full state is sent.
++    for (const entry of this.commands.values())
++      if (entry.rerun) return undefined
+     const encode = (widget: WidgetState.$Properties): Uint8Array =>
+       WidgetState.encode(widget).finish()
+     const prior = new Map(
+@@ -607,6 +618,9 @@
+       command.backendOperation = message.backendOperationRequest
+     else if (message.loadGitInfo !== undefined && message.loadGitInfo !== null)
+       command.gitInfo = message.loadGitInfo
++    // The server closes the connection in development mode and e2e tests.
++    else if (message.debugDisconnectWebsocket)
++      command.debugDisconnect = message.debugDisconnectWebsocket
+     else if (!message.blitnoiClientStorage)
+       throw new Error("unsupported_command")
+     const bytes = protocol.Command.encode(command).finish()
+@@ -618,7 +632,12 @@
+     ) {
+       throw new Error("resource_exhausted")
+     }
+-    this.commands.set(this.nextSequence++, { bytes, at: Date.now(), full })
++    this.commands.set(this.nextSequence++, {
++      bytes,
++      at: Date.now(),
++      full,
++      rerun: Boolean(message.rerunScript),
++    })
+     this.commandBytes += bytes.length
+     this.sendFrame({ command })
+   }

@@ -1,0 +1,137 @@
+--- a/frontend/connection/src/SessionTransport.ts
++++ b/frontend/connection/src/SessionTransport.ts
+@@ -98,6 +98,8 @@ export class SessionTransport {
+   private readonly storageKey: string
+   private readonly seenEffects = new Map<string, bigint>()
+   private client = ""
++  /** The identity was given up: the next welcome starts another session. */
++  private forgotten = false
+   private nextSequence = 1
+   private generation = 0
+   private effectHandled = 0
+@@ -226,6 +228,37 @@ export class SessionTransport {
+     this.releaseTab = undefined
+   }
+ 
++  /** The server refuses to resume this identity: its session is gone (a
++   * restart without a checkpoint) or was never this tab's. As a browser that
++   * cannot be resumed, the page starts a new session; commands in flight
++   * are reported lost. */
++  forgetSession(): void {
++    for (const seq of this.commands.keys())
++      this.callbacks.outcome(
++        protocol.CommandOutcome.create({
++          clientInstanceId: this.client,
++          seq,
++          status: protocol.CommandOutcome.Status.OUTCOME_UNKNOWN,
++          code: "runtime_lost",
++        })
++      )
++    this.commands.clear()
++    this.commandBytes = 0
++    this.nextSequence = 1
++    this.outcomeHandled = 0
++    this.effectHandled = 0
++    this.seenEffects.clear()
++    this.client = ""
++    this.needsSnapshot = true
++    this.forgotten = true
++    this.identity = { session: "", ticket: "", tab: this.identity.tab }
++    try {
++      sessionStorage.removeItem(this.storageKey)
++    } catch {
++      /* Storage disabled. */
++    }
++  }
++
+   get credentials(): readonly string[] {
+     return this.identity.session
+       ? [this.identity.session, this.identity.ticket, this.identity.tab]
+@@ -653,12 +686,21 @@ export class SessionTransport {
+         this.needsSnapshot ||
+         this.state.revision.epoch !== welcome.current!.epoch
+       ) {
+-        this.state.replaceSnapshot({
++        const empty = protocol.Snapshot.create({
+           protocolVersion: 1,
+           revision: { epoch: welcome.current!.epoch, version: 0 },
+           nodes: [],
+         })
++        this.state.replaceSnapshot(empty)
+         this.applied = { ...this.state.revision }
++        // A new session in place of a forgotten one sends its page as
++        // updates, not a snapshot: the view drops the old page here, or it
++        // would place the new nodes among the old session's.
++        if (this.forgotten) {
++          this.forgotten = false
++          await this.callbacks.state(this.state, empty)
++          if (connection !== this.connection) return
++        }
+       }
+       this.persistIdentity()
+       this.connected = true
+--- a/frontend/connection/src/WebsocketConnection.tsx
++++ b/frontend/connection/src/WebsocketConnection.tsx
+@@ -242,6 +242,10 @@ export class WebsocketConnection {
+    */
+   private websocket?: SessionSocket
+ 
++  /** Session sockets that closed before opening, in a row, while the page
++   * had a session to resume. */
++  private refusedUpgrades = 0
++
+   /**
+    * The AsyncPingRequest returned by doInitPings.
+    */
+@@ -730,6 +734,14 @@ export class WebsocketConnection {
+       })
+       await this.sessionTransport.prepare()
+     }
++    // Refused twice, with the server answering its health check in
++    // between: the stored session cannot be resumed (a restart without a
++    // checkpoint), and every later attempt would be refused the same way.
++    if (this.sessionTransport && this.refusedUpgrades >= 2) {
++      LOG.warn("Session not resumable: starting a new session")
++      this.sessionTransport.forgetSession()
++      this.refusedUpgrades = 0
++    }
+     const sessionTokens = await this.getSessionTokens()
+     const protocols = [
+       this.sessionTransport ? "blitnoi.session.v1" : "streamlit",
+@@ -754,6 +766,11 @@ export class WebsocketConnection {
+ 
+     const localWebsocket = this.websocket
+     const checkWebsocket = (): boolean => localWebsocket === this.websocket
++    let opened = false
++    const refused = (): void => {
++      if (!opened && this.sessionTransport?.credentials.length)
++        this.refusedUpgrades += 1
++    }
+ 
+     this.websocket.addEventListener("message", (event: MessageEvent) => {
+       if (checkWebsocket()) {
+@@ -777,6 +794,8 @@ export class WebsocketConnection {
+     this.websocket.addEventListener("open", () => {
+       if (checkWebsocket()) {
+         LOG.info("WebSocket onopen")
++        opened = true
++        this.refusedUpgrades = 0
+         if (this.sessionTransport) {
+           this.sessionTransport.open(bytes =>
+             localWebsocket.send(bytes as Uint8Array<ArrayBuffer>)
+@@ -793,6 +812,7 @@ export class WebsocketConnection {
+         } else {
+           LOG.warn(closeLog)
+         }
++        refused()
+         this.closeConnection()
+         this.stepFsm("CONNECTION_CLOSED")
+       }
+@@ -801,6 +821,7 @@ export class WebsocketConnection {
+     this.websocket.addEventListener("error", (event: unknown) => {
+       if (checkWebsocket()) {
+         LOG.error("Client Error: WebSocket onerror")
++        refused()
+         this.args.sendClientError(
+           "Websocket connection onerror triggered",
+           // eslint-disable-next-line @typescript-eslint/restrict-template-expressions -- TODO: Fix this

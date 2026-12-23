@@ -1,0 +1,20 @@
+--- a/frontend/lib/src/components/widgets/Slider/Slider.tsx
++++ b/frontend/lib/src/components/widgets/Slider/Slider.tsx
+@@ -321,8 +321,6 @@
+         onChangeEnd={handleFinalChange}
+         isDisabled={disabled}
+         aria-label={rules.label(element)}
+-        aria-invalid={rules.invalid(element)}
+-        aria-describedby={rules.describedBy(element)}
+       >
+         <StyledSliderTrack>
+           {({ state }) => {
+@@ -352,6 +350,8 @@
+                         ? `${element.label} — ${index === 0 ? "start" : "end"}`
+                         : element.label
+                     }
++                    isInvalid={rules.invalid(element)}
++                    aria-describedby={rules.describedBy(element)}
+                   >
+                     <StyledThumbValue
+                       data-testid="stSliderThumbValue"

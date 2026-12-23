@@ -1,0 +1,12 @@
+# cargo audit's settings. Each advisory left here names what brings it and
+# why it cannot go yet; `cargo audit -D warnings` reports anything else.
+[advisories]
+ignore = [
+    # glib 0.18's VariantStrIter is unsound. It comes with gtk 0.18, which
+    # tao and wry take on Linux for blitnoi-launch's window (the `window`
+    # feature); tao 0.37 is the latest, and Blitnoï calls no glib API.
+    "RUSTSEC-2024-0429",
+    # proc-macro-error, unmaintained, is a build dependency of glib-macros,
+    # under the same gtk 0.18.
+    "RUSTSEC-2024-0370",
+]

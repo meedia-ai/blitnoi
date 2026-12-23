@@ -1,0 +1,38 @@
+--- a/frontend/protobuf/scripts/generate-proto.js
++++ b/frontend/protobuf/scripts/generate-proto.js
+@@ -14,14 +14,14 @@
+  * limitations under the License.
+  */
+ 
+-import { execSync, spawnSync } from "child_process"
++import { spawnSync } from "child_process"
+ import fs from "fs"
+ import path from "path"
++import { fileURLToPath } from "url"
+ 
+ // Paths
+-const gitRoot = execSync("git rev-parse --show-toplevel", {
+-  encoding: "utf8",
+-}).trim()
++// Modified by Blitnoi: archives have no upstream Git checkout.
++const gitRoot = fileURLToPath(new URL("../../../", import.meta.url))
+ const protoDir = path.join(gitRoot, "proto")
+ const protoGlob = path.join(protoDir, "streamlit/proto/*.proto")
+ console.log(`Proto files: ${protoGlob}`)
+@@ -35,6 +35,7 @@
+   "--silent",
+   "pbjs",
+   protoGlob,
++  path.join(protoDir, "session/Session.proto"),
+   "--path",
+   protoDir,
+   "-t",
+@@ -50,7 +51,7 @@
+ const runCommand = (commandAndArgs, outputFile) => {
+   const [cmd, ...args] = commandAndArgs
+   const result = spawnSync(cmd, args, {
+-    maxBuffer: 4096 * 1024,
++    maxBuffer: 16384 * 1024,
+     encoding: "utf8",
+   })
+ 

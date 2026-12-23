@@ -1,0 +1,56 @@
+[package]
+name = "blitnoi-py"
+description = "Python bindings and execution backends for Blitnoï"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+name = "_blitnoi"
+crate-type = ["cdylib"]
+
+[dependencies]
+prost.workspace = true
+axum = { workspace = true, optional = true }
+blitnoi-auth = { workspace = true, optional = true }
+blitnoi-cache = { workspace = true, optional = true }
+blitnoi-proto.workspace = true
+blitnoi-delta.workspace = true
+blitnoi-server = { workspace = true, optional = true }
+blitnoi-storage = { workspace = true, optional = true }
+blake2.workspace = true
+icu.workspace = true
+icu_experimental.workspace = true
+bytes.workspace = true
+pyo3.workspace = true
+rustls = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+# `is_listener`, which checks a socket handed over listens.
+socket2 = { workspace = true, optional = true, features = ["all"] }
+tokio = { workspace = true, optional = true, features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
+tokio-rustls = { workspace = true, optional = true }
+
+[features]
+default = ["server"]
+# The server behind `blitnoi run`, the runner and everything that needs a
+# session, a store or the network. Without it, the module holds the
+# commands that build elements, the CLDR formats and the icons only: the
+# browser build (docs/specs/wasm_spike.md).
+server = [
+    "dep:axum",
+    "dep:blitnoi-auth",
+    "dep:blitnoi-cache",
+    "dep:blitnoi-server",
+    "dep:blitnoi-storage",
+    "dep:rustls",
+    "dep:serde_json",
+    "dep:socket2",
+    "dep:tokio",
+    "dep:tokio-rustls",
+]
+
+[lints]
+workspace = true

@@ -1,0 +1,6 @@
+{
+  // The Service Worker of `blitnoi pack`.
+  "extends": "./tsconfig.assets.json",
+  "compilerOptions": { "lib": ["es2023", "webworker"] },
+  "files": ["../../python/blitnoi/_browser_assets/sw.js"]
+}

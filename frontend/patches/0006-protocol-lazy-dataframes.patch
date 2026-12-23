@@ -1,0 +1,571 @@
+--- a/frontend/app/src/App.tsx
++++ b/frontend/app/src/App.tsx
+@@ -767,6 +767,13 @@ export class App extends PureComponent<Props, State> {
+     )
+ 
+     this.backendOperationClient = new BackendOperationClient({
++      loadDataframeChunk: (payload, timeoutMs) => {
++        // Worker-local sessions have no HTTP source resolver.
++        if (!this.connectionManager?.session?.httpDataframes) return undefined
++        if (!this.isServerConnected())
++          return Promise.reject(new Error("Connection closed"))
++        return this.sessionView?.loadDataframeChunk(payload, timeoutMs)
++      },
+       sendRequest: request => {
+         // Check connection before sending to fail fast instead of timing out
+         if (!this.isServerConnected() || !this.sessionInfo.isSet) {
+@@ -1321,6 +1328,7 @@ export class App extends PureComponent<Props, State> {
+ 
+       // Clean up pending backend operation requests on disconnect
+       this.backendOperationClient.cleanup()
++      this.sessionView?.cancelDataframeChunks()
+     }
+ 
+     // Drop any pending page switch on disconnect, and revert an optimistic
+--- /dev/null
++++ b/frontend/app/src/SessionDataframes.test.ts
+@@ -0,0 +1,152 @@
++import { DataframeChunkResponsePayload } from "@streamlit/protobuf"
++import {
++  contentHash,
++  SessionPayloads,
++  type PayloadScope,
++} from "@streamlit/connection"
++import { SessionDataframes } from "./SessionDataframes"
++
++const scope: PayloadScope = {
++  baseURL: "https://app.test/",
++  session: "session",
++  ticket: "secret",
++  tab: "tab",
++  epoch: "epoch",
++  authorizationVersion: "1",
++}
++const request = { sourceId: "dataset", offset: 1000, limit: 1000 }
++
++function fixture() {
++  let binding: { key: string; generation: string } | undefined = {
++    key: "1",
++    generation: "2",
++  }
++  const bytes = DataframeChunkResponsePayload.encode({
++    sourceId: "dataset",
++    offset: 1000,
++    arrowData: { data: new Uint8Array([1, 2, 3]) },
++  }).finish()
++  const hash = contentHash(bytes)
++  const reference = {
++    hash,
++    size: bytes.length,
++    contentType: "application/x-protobuf",
++    fieldPath: [],
++    url: `_blitnoi/blob/epoch/${hash}`,
++  }
++  const fetcher = vi.fn<typeof fetch>(
++    async () =>
++      new Response(bytes as Uint8Array<ArrayBuffer>, {
++        headers: { "Content-Type": "application/x-protobuf" },
++      })
++  )
++  const resolver = vi.fn<typeof fetch>(async () => Response.json(reference))
++  const payloads = new SessionPayloads(
++    async bytes => ({ bytes, hash: contentHash(bytes) }),
++    fetcher
++  )
++  const present = vi.fn(
++    async (
++      _size: number,
++      current: () => boolean,
++      run: () => Promise<void>
++    ) => {
++      if (current()) await run()
++    }
++  )
++  const client = new SessionDataframes(
++    {
++      scope: () => scope,
++      binding: () => binding,
++      payloads: () => payloads,
++      present,
++    },
++    resolver
++  )
++  return {
++    client,
++    resolver,
++    fetcher,
++    present,
++    reference,
++    replace: () => {
++      binding = { key: "1", generation: "3" }
++      client.prune()
++    },
++  }
++}
++
++it("resolves once, fetches authorized immutable bytes, and validates the response selection", async () => {
++  const f = fixture()
++  const first = f.client.load(request)
++  const second = f.client.load(request)
++  expect(first).toBe(second)
++  expect((await first).arrowData?.data).toEqual(new Uint8Array([1, 2, 3]))
++  expect(f.resolver).toHaveBeenCalledTimes(1)
++  expect(f.fetcher).toHaveBeenCalledTimes(1)
++  expect(f.resolver.mock.calls[0][1]?.headers).toMatchObject({
++    "X-Blitnoi-Node": "1",
++    "X-Blitnoi-Generation": "2",
++    "X-Blitnoi-Ticket": "secret",
++  })
++  expect(f.present).toHaveBeenCalledTimes(1)
++  await expect(f.client.load({ ...request, offset: 2000 })).rejects.toThrow(
++    "invalid_chunk"
++  )
++})
++
++it("cancels a replaced generation before starting its payload fetch", async () => {
++  const f = fixture()
++  let finish!: (value: Response) => void
++  f.resolver.mockImplementationOnce(
++    () =>
++      new Promise(resolve => {
++        finish = resolve
++      })
++  )
++  const work = f.client.load(request)
++  const result = expect(work).rejects.toThrow("cancelled")
++  const signal = f.resolver.mock.calls[0][1]?.signal
++  f.replace()
++  expect(signal?.aborted).toBe(true)
++  finish(Response.json(f.reference))
++  await result
++  expect(f.fetcher).not.toHaveBeenCalled()
++  expect(f.present).not.toHaveBeenCalled()
++})
++
++it("bounds admission and cancels queued work without sending it", async () => {
++  const f = fixture()
++  f.resolver.mockImplementation(
++    (_url, init) =>
++      new Promise((_resolve, reject) => {
++        init?.signal?.addEventListener(
++          "abort",
++          () => reject(new Error("cancelled")),
++          { once: true }
++        )
++      })
++  )
++  const work = Array.from({ length: 16 }, (_, i) =>
++    f.client.load({ ...request, offset: i * 1000 })
++  )
++  const settled = Promise.allSettled(work)
++  expect(f.resolver).toHaveBeenCalledTimes(2)
++  await expect(f.client.load({ ...request, offset: 16000 })).rejects.toThrow(
++    "resource_exhausted"
++  )
++  f.client.cancelAll()
++  expect((await settled).every(result => result.status === "rejected")).toBe(
++    true
++  )
++  expect(f.resolver).toHaveBeenCalledTimes(2)
++})
++
++it("rejects oversized resolver bodies before downloading content", async () => {
++  const f = fixture()
++  f.resolver.mockResolvedValueOnce(
++    Response.json({ padding: "x".repeat(8192) })
++  )
++  await expect(f.client.load(request)).rejects.toThrow("invalid_reference")
++  expect(f.fetcher).not.toHaveBeenCalled()
++})
+--- /dev/null
++++ b/frontend/app/src/SessionDataframes.ts
+@@ -0,0 +1,242 @@
++// Copyright (c) 2026 meeDIA. Licensed under Apache-2.0.
++import {
++  DataframeChunkRequestPayload,
++  DataframeChunkResponsePayload,
++  type blitnoi,
++} from "@streamlit/protobuf"
++import {
++  integer,
++  type PayloadScope,
++  type SessionPayloads,
++} from "@streamlit/connection"
++
++interface Binding {
++  key: string
++  generation: string
++}
++interface Callbacks {
++  scope: () => PayloadScope | undefined
++  binding: (source: string) => Binding | undefined
++  payloads: () => SessionPayloads
++  present: (
++    size: number,
++    current: () => boolean,
++    run: () => Promise<void>
++  ) => Promise<void>
++}
++interface Job {
++  source: string
++  sort: string
++  controller: AbortController
++  current: () => boolean
++  run: () => Promise<DataframeChunkResponsePayload.$Properties>
++  resolve: (value: DataframeChunkResponsePayload.$Properties) => void
++  reject: (error: unknown) => void
++  promise: Promise<DataframeChunkResponsePayload.$Properties>
++}
++
++/** Visible lazy selections share the page's HTTP/hash and presentation budgets.
++ * The stock dataframe hook remains unaware of transport or revision tokens. */
++export class SessionDataframes {
++  private readonly jobs = new Map<string, Job>()
++  private readonly queue: Job[] = []
++  private active = 0
++
++  constructor(
++    private readonly callbacks: Callbacks,
++    private readonly fetcher: typeof fetch = globalThis.fetch.bind(globalThis)
++  ) {}
++
++  load(
++    payload: DataframeChunkRequestPayload.$Properties,
++    timeoutMs = 30_000
++  ): Promise<DataframeChunkResponsePayload.$Properties> {
++    this.prune()
++    const source = payload.sourceId ?? ""
++    const binding = this.callbacks.binding(source)
++    const scope = this.callbacks.scope()
++    if (!binding || !scope?.ticket)
++      return Promise.reject(new Error("dataframe_revision_unavailable"))
++    const selection = DataframeChunkRequestPayload.create(payload)
++    const sort = JSON.stringify([
++      selection.sort?.column ?? "",
++      selection.sort?.direction ?? 0,
++    ])
++    for (const job of this.jobs.values())
++      if (job.source === source && job.sort !== sort) job.controller.abort()
++    const identity = JSON.stringify(scope)
++    const key = JSON.stringify([
++      identity,
++      binding,
++      source,
++      String(selection.offset),
++      selection.limit,
++      sort,
++    ])
++    const existing = this.jobs.get(key)
++    if (existing && !existing.controller.signal.aborted)
++      return existing.promise
++    if (this.jobs.size >= 16)
++      return Promise.reject(new Error("resource_exhausted"))
++    const controller = new AbortController()
++    const current = (): boolean => {
++      const next = this.callbacks.binding(source)
++      return (
++        !controller.signal.aborted &&
++        identity === JSON.stringify(this.callbacks.scope()) &&
++        next?.key === binding.key &&
++        next?.generation === binding.generation
++      )
++    }
++    let resolve!: Job["resolve"]
++    let reject!: Job["reject"]
++    const promise = new Promise<DataframeChunkResponsePayload.$Properties>(
++      (ok, fail) => {
++        resolve = ok
++        reject = fail
++      }
++    )
++    const job: Job = {
++      source,
++      sort,
++      controller,
++      current,
++      resolve,
++      reject,
++      promise,
++      run: async () => {
++        const timer = setTimeout(
++          () => controller.abort(),
++          Math.min(Math.max(timeoutMs, 1), 120_000)
++        )
++        let release: (() => void) | undefined
++        try {
++          if (!current()) throw new Error("cancelled")
++          const response = await this.fetcher(
++            new URL(
++              `_blitnoi/blob/${encodeURIComponent(scope.epoch)}/dataframe`,
++              scope.baseURL
++            ),
++            {
++              method: "POST",
++              credentials: "same-origin",
++              cache: "no-store",
++              redirect: "error",
++              signal: controller.signal,
++              headers: {
++                "Content-Type": "application/x-protobuf",
++                "X-Blitnoi-Session": scope.session,
++                "X-Blitnoi-Ticket": scope.ticket,
++                "X-Blitnoi-Tab": scope.tab,
++                "X-Blitnoi-Node": binding.key,
++                "X-Blitnoi-Generation": binding.generation,
++              },
++              body: DataframeChunkRequestPayload.encode(
++                selection
++              ).finish() as Uint8Array<ArrayBuffer>,
++            }
++          )
++          if (!response.ok)
++            throw new Error(
++              response.status === 404
++                ? "content_unavailable"
++                : "dataframe_revision_unavailable"
++            )
++          // Resolver replies contain a small reference, never Arrow bodies.
++          const text = await readReference(response)
++          if (!current()) throw new Error("cancelled")
++          const reference = JSON.parse(
++            text
++          ) as blitnoi.session.v1.PayloadReference.$Properties
++          const lease = this.callbacks
++            .payloads()
++            .acquire(scope, reference, true)
++          release = lease.release
++          controller.signal.addEventListener("abort", release, { once: true })
++          const bytes = await lease.bytes
++          let result: DataframeChunkResponsePayload | undefined
++          await this.callbacks.present(bytes.byteLength, current, async () => {
++            result = DataframeChunkResponsePayload.decode(bytes)
++          })
++          if (!current() || !result) throw new Error("cancelled")
++          if (
++            result.sourceId !== source ||
++            integer(result.offset) !== integer(selection.offset) ||
++            !result.arrowData?.data?.length
++          )
++            throw new Error("invalid_chunk")
++          return result
++        } finally {
++          clearTimeout(timer)
++          if (release) controller.signal.removeEventListener("abort", release)
++          release?.()
++        }
++      },
++    }
++    this.jobs.set(key, job)
++    this.queue.push(job)
++    void promise
++      .finally(() => {
++        if (this.jobs.get(key) === job) this.jobs.delete(key)
++      })
++      .catch(() => {})
++    this.pump()
++    return promise
++  }
++
++  prune(): void {
++    for (const job of this.jobs.values())
++      if (!job.current()) job.controller.abort()
++    this.pump()
++  }
++
++  cancelAll(): void {
++    for (const job of this.jobs.values()) job.controller.abort()
++    this.pump()
++  }
++
++  private pump(): void {
++    while (this.queue.length) {
++      const job = this.queue[0]
++      if (!job.current()) {
++        this.queue.shift()
++        job.reject(new Error("cancelled"))
++        continue
++      }
++      if (this.active >= 2) return
++      this.queue.shift()
++      this.active++
++      void job
++        .run()
++        .then(job.resolve, job.reject)
++        .finally(() => {
++          this.active--
++          this.pump()
++        })
++    }
++  }
++}
++
++async function readReference(response: Response): Promise<string> {
++  if (
++    !response.body ||
++    response.headers.get("content-type")?.split(";", 1)[0] !==
++      "application/json"
++  )
++    throw new Error("invalid_reference")
++  const reader = response.body.getReader()
++  const buffer = new Uint8Array(4096)
++  let size = 0
++  try {
++    for (;;) {
++      const { done, value } = await reader.read()
++      if (done) return new TextDecoder().decode(buffer.subarray(0, size))
++      if (value.length > buffer.length - size)
++        throw new Error("invalid_reference")
++      buffer.set(value, size)
++      size += value.length
++    }
++  } finally {
++    await reader.cancel()
++  }
++}
+--- a/frontend/app/src/SessionView.ts
++++ b/frontend/app/src/SessionView.ts
+@@ -1,7 +1,16 @@
+ // Copyright (c) 2026 meeDIA. Licensed under Apache-2.0.
+ import { SessionViewport } from "./SessionViewport"
+ import { SessionPresentation } from "./SessionPresentation"
+-import { Block, Element, NewSession, Logo, blitnoi } from "@streamlit/protobuf"
++import { SessionDataframes } from "./SessionDataframes"
++import {
++  Block,
++  Element,
++  NewSession,
++  Logo,
++  blitnoi,
++  type DataframeChunkRequestPayload,
++  type DataframeChunkResponsePayload,
++} from "@streamlit/protobuf"
+ import { focusFirst, SessionRenderTree, type AppRoot } from "@streamlit/lib"
+ import {
+   browserStorage,
+@@ -43,6 +52,28 @@ export class SessionView {
+   >()
+   private closed = false
+   private viewport?: SessionViewport
++  private readonly dataframes = new SessionDataframes({
++    scope: () => this.callbacks.scope(),
++    binding: source =>
++      this.model && this.render.lazyBinding(this.model, source),
++    payloads: () => {
++      this.hasher ??= new SessionHashWorker()
++      return (this.payloads ??= new SessionPayloads(this.hasher.verify))
++    },
++    present: (size, current, run) =>
++      this.presentation.enqueue(size, () => true, current, run),
++  })
++
++  loadDataframeChunk(
++    payload: DataframeChunkRequestPayload.$Properties,
++    timeoutMs?: number
++  ): Promise<DataframeChunkResponsePayload.$Properties> {
++    return this.dataframes.load(payload, timeoutMs)
++  }
++
++  cancelDataframeChunks(): void {
++    this.dataframes.cancelAll()
++  }
+ 
+   constructor(private readonly callbacks: Callbacks) {}
+ 
+@@ -91,6 +122,7 @@ export class SessionView {
+     const root = snapshot
+       ? this.render.snapshot(model)
+       : this.render.apply(model, value)
++    this.dataframes.prune()
+     await this.callbacks.commit(root)
+     if (this.closed) return
+     if (!snapshot)
+@@ -287,6 +319,7 @@ export class SessionView {
+   }
+ 
+   private cancelPayloads(): void {
++    this.dataframes.cancelAll()
+     for (const pending of this.fetching.values()) pending.lease.release()
+     this.hydrated.clear()
+     this.fetching.clear()
+--- a/frontend/connection/src/SessionTransport.ts
++++ b/frontend/connection/src/SessionTransport.ts
+@@ -52,6 +52,7 @@ export class SessionTransport {
+   private commandBytes = 0
+   private sender?: (bytes: Uint8Array) => void
+   private connected = false
++  httpDataframes = false
+   private limits = protocol.Limits.create({
+     creditBytes: 256 * 1024,
+     frameBytes: 64 * 1024,
+@@ -359,6 +360,7 @@ export class SessionTransport {
+       )
+         throw new Error("invalid_welcome")
+       const welcome = protocol.Welcome.create(frame.welcome)
++      this.httpDataframes = welcome.capabilities.includes("http_dataframes")
+       const generation = safeNumber(welcome.connectionGeneration)
+       if (
+         generation === 0 ||
+--- a/frontend/lib/src/BackendOperationClient.ts
++++ b/frontend/lib/src/BackendOperationClient.ts
+@@ -106,6 +106,10 @@ interface PendingRequest<T> {
+ }
+ 
+ export interface BackendOperationClientProps {
++  loadDataframeChunk?: (
++    payload: DataframeChunkRequestPayload.$Properties,
++    timeoutMs?: number
++  ) => Promise<DataframeChunkResponsePayload.$Properties> | undefined
+   /** Function to send the request via BackMsg. */
+   sendRequest: (request: BackendOperationRequest) => void
+ 
+@@ -123,6 +127,7 @@ export interface BackendOperationClientProps {
+  * such as lazy dataframe loading, server-side validation, and autocompletion.
+  */
+ export class BackendOperationClient {
++  private readonly loadDataframeChunk?: BackendOperationClientProps["loadDataframeChunk"]
+   private readonly sendRequest: (request: BackendOperationRequest) => void
+ 
+   private readonly getSessionId: () => string
+@@ -133,6 +138,7 @@ export class BackendOperationClient {
+   private readonly pendingRequests = new Map<string, PendingRequest<unknown>>()
+ 
+   public constructor(props: BackendOperationClientProps) {
++    this.loadDataframeChunk = props.loadDataframeChunk
+     this.sendRequest = props.sendRequest
+     this.getSessionId = props.getSessionId
+     this.timeoutMs = props.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
+@@ -223,6 +229,8 @@ export class BackendOperationClient {
+     payload: DataframeChunkRequestPayload.$Properties,
+     timeoutMs?: number
+   ): Promise<DataframeChunkResponsePayload.$Properties> {
++    const local = this.loadDataframeChunk?.(payload, timeoutMs)
++    if (local) return local
+     return this.request<DataframeChunkResponsePayload.$Properties>(
+       "dataframeChunk",
+       payload,
+--- a/frontend/lib/src/render-tree/SessionRenderTree.ts
++++ b/frontend/lib/src/render-tree/SessionRenderTree.ts
+@@ -46,6 +46,23 @@ export class SessionRenderTree {
+     this.mainScriptHash = mainScriptHash
+     this.runId = runId
+   }
++
++  lazyBinding(
++    model: SessionState,
++    source: string
++  ): { key: string; generation: string } | undefined {
++    for (const [key, decoded] of this.decoded) {
++      const node = model.nodes.get(key)
++      if (
++        node &&
++        decoded.element?.dataframe?.lazyData?.sourceId === source &&
++        decoded.generation === integer(node.generation).toString() &&
++        !decoded.failed
++      )
++        return { key, generation: decoded.generation }
++    }
++    return undefined
++  }
+   setLogo(logo: Logo | null): void {
+     this.logo = logo
+   }

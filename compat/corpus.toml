@@ -1,0 +1,169 @@
+# The popular open-source Streamlit apps that `compat/run_e2e.py --corpus
+# apps` runs with Streamlit and with Blitnoï. scripts/fetch-corpus.py fetches
+# each repository, at its commit, into compat/corpus/<name>/.
+#
+# Each repository has:
+#   url, commit, license  where it comes from; only permissively licensed
+#                         apps that need no keys, secrets or paid services
+#   apps                  the scripts to run, as globs from the repository's
+#                         root, which is where they run from, as on
+#                         Streamlit Community Cloud
+#   sparse                what to fetch, as patterns of git's sparse
+#                         checkout, when not all of it
+#   fresh                 whether the apps write files next to them, so that
+#                         each run starts from a fresh copy
+#
+# Apps that import packages that are not installed are not run; the compat
+# dependency group has what most need.
+
+# Streamlit's documentation: an example of each API, and a few tutorials.
+[[repo]]
+name = "docs"
+url = "https://github.com/streamlit/docs"
+commit = "27d2b187a779c23a310d171707ab9946e1d73c44"
+license = "Apache-2.0"
+sparse = [
+    "/python/api-examples-source/",
+    "!/python/api-examples-source/st-experimental-connection/",
+]
+apps = [
+    "python/api-examples-source/*.py",
+    "python/api-examples-source/guides/*.py",
+    "python/api-examples-source/theming/*.py",
+    "python/api-examples-source/hello/hello.py",
+    "python/api-examples-source/mpa-hello/0_👋_Hello.py",
+    "python/api-examples-source/charts.video3/0_📹_Video_subtitles.py",
+    "python/api-examples-source/navigation.example_*/streamlit_app.py",
+    "python/api-examples-source/utilities.*/your_app.py",
+    "python/api-examples-source/widget.page_link/your_app.py",
+    "python/api-examples-source/tutorials/*.py",
+    "python/api-examples-source/tutorials/chat/*.py",
+    "python/api-examples-source/tutorials/custom-navigation/app.py",
+    "python/api-examples-source/tutorials/dynamic-navigation/streamlit_app.py",
+    "python/api-examples-source/tutorials/elements/*/*.py",
+    "python/api-examples-source/tutorials/execution-flow/fragments/*.py",
+]
+
+# The demos of Streamlit's releases that run on the current release.
+[[repo]]
+name = "release-demos"
+url = "https://github.com/streamlit/release-demos"
+commit = "62202c55892e4a9f0399ab996463e98a6170ab44"
+license = "Apache-2.0"
+sparse = [
+    "/1.15.0/label-markdown/",
+    "/1.16.0/colored-text/",
+    "/1.18.0/columns_in_columns/",
+    "/1.23/column_config/",
+    "/1.25/",
+    "/1.27/",
+    "/1.29/",
+    "/1.30/",
+    "!*.whl",
+]
+apps = [
+    "1.15.0/label-markdown/streamlit_app.py",
+    "1.16.0/colored-text/streamlit_app.py",
+    "1.18.0/columns_in_columns/streamlit_app.py",
+    "1.23/column_config/0_Home.py",
+    "1.25/🍞_Home.py",
+    "1.27/🎈_Streamlit_v1.27.py",
+    "1.29/🎈_Streamlit_v1.29.py",
+    "1.30/Streamlit_v1.30.py",
+]
+
+# Streamlit's demos and templates.
+[[repo]]
+name = "demo-uber-nyc-pickups"
+url = "https://github.com/streamlit/demo-uber-nyc-pickups"
+commit = "62fa70f59da265450b97429e9bfae99b85bcacdd"
+license = "Apache-2.0"
+apps = ["streamlit_app.py"]
+
+[[repo]]
+name = "demo-seattle-weather"
+url = "https://github.com/streamlit/demo-seattle-weather"
+commit = "60454c7041f9896bceca20ca456a107783089776"
+license = "Apache-2.0"
+apps = ["streamlit_app.py"]
+
+[[repo]]
+name = "demo-todo"
+url = "https://github.com/streamlit/demo-todo"
+commit = "709dffd0cec416d8d78fdc5cfadf04fe0437ecb8"
+license = "Apache-2.0"
+apps = ["streamlit_app.py"]
+
+[[repo]]
+name = "example-app-time-series-annotation"
+url = "https://github.com/streamlit/example-app-time-series-annotation"
+commit = "a12f764cf13138f7ea47da02c136a280d4580141"
+license = "Apache-2.0"
+apps = ["streamlit_app.py"]
+
+[[repo]]
+name = "example-app-ab-testing"
+url = "https://github.com/streamlit/example-app-ab-testing"
+commit = "57f86381dbbdc78775f2611e186d50a61b3c9a6f"
+license = "Apache-2.0"
+# streamlit_app_sk.py uses APIs Streamlit has removed.
+apps = ["streamlit_app.py"]
+
+[[repo]]
+name = "emoji-shortcodes"
+url = "https://github.com/streamlit/emoji-shortcodes"
+commit = "2e55cc57cfc8455d408623e35d898cda91ff28fc"
+license = "Apache-2.0"
+apps = ["streamlit_app.py"]
+
+[[repo]]
+name = "gdp-dashboard-template"
+url = "https://github.com/streamlit/gdp-dashboard-template"
+commit = "bde277efa52abe8d992c4d044af90ecde5085e23"
+license = "Apache-2.0"
+apps = ["streamlit_app.py"]
+
+[[repo]]
+name = "Interactive-Data-Explorer"
+url = "https://github.com/streamlit/Interactive-Data-Explorer"
+commit = "128499ebcdc84dac89876100e47c1830149dddd4"
+license = "Apache-2.0"
+apps = ["streamlit_app.py"]
+
+[[repo]]
+name = "Inventory-Tracker"
+url = "https://github.com/streamlit/Inventory-Tracker"
+commit = "2a1e541fa0617e61faf7b07714f93602b8167bfe"
+license = "Apache-2.0"
+apps = ["streamlit_app.py"]
+fresh = true
+
+[[repo]]
+name = "support-tickets-template"
+url = "https://github.com/streamlit/support-tickets-template"
+commit = "7f3ffe38d0a8719631ff802f066ed0b4589e2c20"
+license = "Apache-2.0"
+apps = ["streamlit_app.py"]
+
+[[repo]]
+name = "Data-Annotation-Template"
+url = "https://github.com/streamlit/Data-Annotation-Template"
+commit = "8884b0338534aa52c7fb2b5e8534c10540aff46a"
+license = "Apache-2.0"
+apps = ["streamlit_app.py"]
+
+[[repo]]
+name = "ML-Model-Builder"
+url = "https://github.com/streamlit/ML-Model-Builder"
+commit = "ead2b82ed2e41b99c21158eef79868d0e71e0828"
+license = "Apache-2.0"
+apps = ["streamlit_app.py"]
+fresh = true
+
+# A community app.
+[[repo]]
+name = "streamlit-cheat-sheet"
+url = "https://github.com/daniellewisDL/streamlit-cheat-sheet"
+commit = "b6e9c178fc64885b7b4f8374332ad3d3d6a96c46"
+license = "MIT"
+apps = ["app.py"]

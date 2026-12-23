@@ -1,0 +1,14 @@
+# The toolchain the lints are held to: a newer clippy brings new lints,
+# which a change of its own adopts here; the CI reads the channel from
+# this file.
+# Building needs no more than the workspace's `rust-version` (Cargo.toml).
+[toolchain]
+channel = "1.100.0"
+components = ["clippy", "rustfmt"]
+# The launcher of `blitnoi bundle` (scripts/build-launcher.sh) and the
+# browser wheel (scripts/build-wasm-wheel.sh). Windows' are built in the
+# container of scripts/docker/windows.Dockerfile, with its own toolchain;
+# the Windows target here only lints the launcher's Windows code
+# (scripts/check.sh).
+targets = ["x86_64-unknown-linux-musl", "wasm32-unknown-emscripten", "x86_64-pc-windows-gnu"]
+profile = "minimal"

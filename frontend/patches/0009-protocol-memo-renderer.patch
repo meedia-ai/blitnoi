@@ -1,0 +1,151 @@
+--- /dev/null
++++ b/frontend/lib/src/components/core/Block/ElementNodeRenderer.memo.test.tsx
+@@ -0,0 +1,129 @@
++// Copyright (c) 2026 meeDIA. Licensed under Apache-2.0.
++import { screen, waitFor } from "@testing-library/react"
++
++import { Element, ForwardMsgMetadata } from "@streamlit/protobuf"
++
++import { ElementNode } from "~lib/AppNode"
++import { ComponentRegistry } from "~lib/components/widgets/CustomComponent/ComponentRegistry"
++import { FileUploadClient } from "~lib/FileUploadClient"
++import { mockEndpoints, mockSessionInfo } from "~lib/mocks/mocks"
++import { ScriptRunState } from "~lib/ScriptRunState"
++import { render, renderWithContexts } from "~lib/test_util"
++import { WidgetStateManager } from "~lib/WidgetStateManager"
++
++import type * as ContainerModule from "./ElementContainer"
++import { ElementContainer, type ElementContainerProps } from "./ElementContainer"
++import ElementNodeRenderer, { type ElementNodeRendererProps } from "./ElementNodeRenderer"
++
++vi.mock("./ElementContainer", async importOriginal => {
++  const original = await importOriginal<typeof ContainerModule>()
++  const { createElement } = await import("react")
++  return {
++    ...original,
++    ElementContainer: vi.fn((props: ElementContainerProps) =>
++      createElement(original.ElementContainer, props)
++    ),
++  }
++})
++
++function node(body: string, run = "first", fragment = ""): ElementNode {
++  return new ElementNode(
++    Element.create({ text: { body } }),
++    ForwardMsgMetadata.create({ deltaPath: [0, 0] }),
++    run,
++    "main",
++    fragment
++  )
++}
++
++function props(node: ElementNode): ElementNodeRendererProps {
++  const endpoints = mockEndpoints()
++  return {
++    node,
++    endpoints,
++    widgetMgr: new WidgetStateManager({
++      sendRerunBackMsg: vi.fn(),
++      formsDataChanged: vi.fn(),
++    }),
++    widgetsDisabled: false,
++    uploadClient: new FileUploadClient({
++      sessionInfo: mockSessionInfo(),
++      endpoints,
++      formsWithPendingRequestsChanged: vi.fn(),
++      requestFileURLs: vi.fn(),
++    }),
++    componentRegistry: new ComponentRegistry(endpoints),
++  }
++}
++
++it("renders a replacement without revisiting its unchanged sibling", async () => {
++  const first = props(node("first"))
++  const sibling = props(node("sibling"))
++  const view = render(
++    <>
++      <ElementNodeRenderer {...first} />
++      <ElementNodeRenderer {...sibling} />
++    </>
++  )
++  await screen.findByText("first")
++  await screen.findByText("sibling")
++  const container = vi.mocked(ElementContainer)
++  container.mockClear()
++  const replacement = node("replacement")
++  view.rerender(
++    <>
++      <ElementNodeRenderer {...first} node={replacement} />
++      <ElementNodeRenderer {...sibling} />
++    </>
++  )
++  expect(await screen.findByText("replacement")).toBeVisible()
++  expect(screen.queryByText("first")).not.toBeInTheDocument()
++  expect(screen.getByText("sibling")).toBeVisible()
++  expect(container.mock.calls.some(([value]) => value.node === replacement)).toBe(true)
++  expect(container.mock.calls.some(([value]) => value.node === sibling.node)).toBe(false)
++})
++
++it("updates stale state from context and refreshes a kept node without changing its payload", async () => {
++  const value = props(node("fragment text", "first", "fragment"))
++  const view = renderWithContexts(<ElementNodeRenderer {...value} />, {
++    scriptRunContext: { scriptRunId: "first", scriptRunState: ScriptRunState.RUNNING },
++  })
++  await screen.findByText("fragment text")
++  const container = screen.getByTestId("stElementContainer")
++  expect(container).toHaveAttribute("data-stale", "false")
++  view.rerenderWithContexts(<ElementNodeRenderer {...value} />, {
++    scriptRunContext: { scriptRunId: "second", fragmentIdsThisRun: ["unrelated"] },
++  })
++  expect(container).toHaveAttribute("data-stale", "false")
++  view.rerenderWithContexts(<ElementNodeRenderer {...value} />, {
++    scriptRunContext: { fragmentIdsThisRun: ["fragment"] },
++  })
++  expect(container).toHaveAttribute("data-stale", "true")
++  const kept = new ElementNode(
++    value.node.element,
++    value.node.metadata,
++    "second",
++    "main",
++    "fragment"
++  )
++  view.rerenderWithContexts(<ElementNodeRenderer {...value} node={kept} />)
++  expect(container).toHaveAttribute("data-stale", "false")
++  expect(value.node.scriptRunId).toBe("first")
++  expect(screen.getByText("fragment text")).toBeVisible()
++})
++
++it("propagates disabled state even when the widget node is unchanged", async () => {
++  const button = new ElementNode(
++    Element.create({ button: { id: "button", label: "Press", default: false } }),
++    ForwardMsgMetadata.create({}),
++    "first",
++    "main"
++  )
++  const value = props(button)
++  const view = render(<ElementNodeRenderer {...value} />)
++  expect(await screen.findByRole("button", { name: "Press" })).toBeEnabled()
++  view.rerender(<ElementNodeRenderer {...value} widgetsDisabled />)
++  await waitFor(() => expect(screen.getByRole("button", { name: "Press" })).toBeDisabled())
++  view.rerender(<ElementNodeRenderer {...value} />)
++  await waitFor(() => expect(screen.getByRole("button", { name: "Press" })).toBeEnabled())
++})
+--- a/frontend/lib/src/components/core/Block/ElementNodeRenderer.tsx
++++ b/frontend/lib/src/components/core/Block/ElementNodeRenderer.tsx
+@@ -14,7 +14,7 @@
+  * limitations under the License.
+  */
+ 
+-import { lazy, type ReactElement, useContext } from "react"
++import { lazy, memo, type ReactElement, useContext } from "react"
+ 
+ import {
+   type Alert as AlertProto,
+@@ -1364,4 +1364,6 @@ const ElementNodeRenderer = (
+   )
+ }
+ 
+-export default ElementNodeRenderer
++// Immutable nodes let unchanged siblings skip parent-driven renders. Context
++// updates still reach this component and its descendants through React.
++export default memo(ElementNodeRenderer)

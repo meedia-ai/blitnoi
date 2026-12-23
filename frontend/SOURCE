@@ -1,0 +1,11 @@
+# The Streamlit release Blitnoï follows, pinned by scripts/pin-streamlit.py:
+# the source archive scripts/build-session-frontend.py builds the frontend
+# from, and the wheel the hello app and the skills are synced from. VERSION
+# must match the tag of the vendored protos in crates/blitnoi-proto/proto/SOURCE.
+VERSION=1.69.0
+SOURCE_URL=https://codeload.github.com/streamlit/streamlit/tar.gz/refs/tags/1.69.0
+SOURCE_SHA256=229de5ef4688d1ae51f009ea310bb11dd83b3a900bc53db8984e1cde543a2dab
+NODE_VERSION=24.21.0
+YARN_VERSION=4.13.0
+WHEEL_URL=https://files.pythonhosted.org/packages/c8/2a/071a06c3012192266aca9d484c4fb7ee705808d5689dd39fe4b6c5e92068/streamlit-1.69.0-py3-none-any.whl
+WHEEL_SHA256=141cc23eab15e9f06b117e3cc77b9686b28675eee2a9e5d995c24c2fe8355296

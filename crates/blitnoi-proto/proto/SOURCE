@@ -1,0 +1,10 @@
+Unmodified copy of Streamlit's protobuf definitions.
+Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026),
+licensed under the Apache License, Version 2.0 (see each file's header).
+
+repository: https://github.com/streamlit/streamlit
+tag:        1.69.0
+commit:     4cb44c5edf18b3e64a3c20e1fe621522ff203c26
+path:       proto/streamlit/proto
+
+Regenerate with: scripts/sync-streamlit-proto.sh <streamlit-tag>

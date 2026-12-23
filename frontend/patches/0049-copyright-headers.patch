@@ -1,0 +1,42 @@
+--- a/frontend/app/src/SessionDataframes.test.ts
++++ b/frontend/app/src/SessionDataframes.test.ts
+@@ -1,3 +1,4 @@
++// Copyright (c) 2026 meeDIA. Licensed under Apache-2.0.
+ import {
+   contentHash,
+   type PayloadScope,
+--- a/frontend/connection/src/SessionSocket.test.ts
++++ b/frontend/connection/src/SessionSocket.test.ts
+@@ -1,3 +1,4 @@
++// Copyright (c) 2026 meeDIA. Licensed under Apache-2.0.
+ import { afterEach, describe, expect, it, vi } from "vitest"
+ 
+ import { createSessionSocket, type SessionSocket } from "./SessionSocket"
+--- a/frontend/connection/src/SessionSocket.ts
++++ b/frontend/connection/src/SessionSocket.ts
+@@ -1,3 +1,4 @@
++// Copyright (c) 2026 meeDIA. Licensed under Apache-2.0.
+ /** Transport surface shared by the server socket and the Pyodide worker. */
+ import type { FromWorker, ToWorker } from "./SessionSocket.worker"
+ import {
+--- a/frontend/lib/src/render-tree/SessionWidgets.test.tsx
++++ b/frontend/lib/src/render-tree/SessionWidgets.test.tsx
+@@ -1,3 +1,4 @@
++// Copyright (c) 2026 meeDIA. Licensed under Apache-2.0.
+ import { screen } from "@testing-library/react"
+ 
+ import { TextInput as Proto } from "@streamlit/protobuf"
+--- a/frontend/lib/src/util/InteractionTasks.test.ts
++++ b/frontend/lib/src/util/InteractionTasks.test.ts
+@@ -1,3 +1,4 @@
++// Copyright (c) 2026 meeDIA. Licensed under Apache-2.0.
+ import { waitFor } from "@testing-library/react"
+ 
+ import {
+--- a/frontend/lib/src/util/InteractionTasks.ts
++++ b/frontend/lib/src/util/InteractionTasks.ts
+@@ -1,3 +1,4 @@
++// Copyright (c) 2026 meeDIA. Licensed under Apache-2.0.
+ /** Interaction work runs at the end of the event that asked for it.
+  *
+  * A widget's commit (a trigger, a debounced edit) is posted here and flushed

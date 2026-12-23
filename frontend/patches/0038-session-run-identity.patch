@@ -1,0 +1,86 @@
+--- a/frontend/app/src/App.tsx
++++ b/frontend/app/src/App.tsx
+@@ -787,9 +787,11 @@ export class App extends PureComponent<Props, State> {
+             })
+             resolve()
+           }),
+-        newSession: session => this.handleNewSession(session),
++        newSession: (session, metadata) =>
++          this.handleNewSession(session, metadata),
+         metadata: metadata => this.handleSessionMetadata(metadata),
+-        finished: status => this.handleScriptFinished(status),
++        finished: (status, metadata) =>
++          this.handleScriptFinished(status, metadata),
+         settled: () => this.setState({ renderRunSettled: true }),
+         failed: code =>
+           this.showError("Content unavailable", { message: code }),
+--- a/frontend/app/src/SessionView.ts
++++ b/frontend/app/src/SessionView.ts
+@@ -18,6 +18,7 @@ import {
+   type DataframeChunkRequestPayload,
+   type DataframeChunkResponsePayload,
+   Element,
++  ForwardMsgMetadata,
+   Logo,
+   NewSession,
+ } from "@streamlit/protobuf"
+@@ -37,9 +38,12 @@ interface Callbacks {
+     before?: () => void,
+     after?: () => void
+   ) => Promise<void>
+-  newSession: (session: NewSession) => void
++  /** A run's start, with the run it starts as a ForwardMsg's metadata
++   * names it (`metadata.run`). */
++  newSession: (session: NewSession, metadata: ForwardMsgMetadata) => void
+   metadata: (metadata: blitnoi.session.v1.Metadata.$Properties) => void
+-  finished: (status: number) => void
++  /** A run's finish, with the run that finished. */
++  finished: (status: number, metadata: ForwardMsgMetadata) => void
+   /** The run has lasted `STALE_REBUILD_MS`: the renderers may show it. */
+   settled: () => void
+   failed: (code: string) => void
+@@ -152,16 +156,18 @@ export class SessionView {
+       }
+     }
+     const newSession =
+-      started && this.session && this.run
+-        ? NewSession.create({
+-            // eslint-disable-next-line @typescript-eslint/no-misused-spread -- a decoded message's fields are its own properties; create() restores the defaults.
+-            ...this.session,
+-            scriptRunId: this.run.runId ?? "",
+-            fragmentIdsThisRun: this.run.fragments?.length
+-              ? this.run.fragments
+-              : NO_FRAGMENTS,
+-          })
+-        : undefined
++      started && this.session && this.run ? this.session : undefined
++    // The identity a ForwardMsg's metadata gives the run that starts, and
++    // that finishes: a batch holds at most one run's start, at its front, so
++    // a finish in it is that run's, and one without it the current run's.
++    const runMetadata = ForwardMsgMetadata.create({
++      run: {
++        scriptRunId: this.run?.runId ?? "",
++        fragmentIds: this.run?.fragments?.length
++          ? this.run.fragments
++          : NO_FRAGMENTS,
++      },
++    })
+     if (newSession && this.session && this.run)
+       this.render.setRun(this.session.mainScriptHash, this.run.runId ?? "")
+     // The logo belongs to the render tree, before the root is built; the
+@@ -184,12 +190,13 @@ export class SessionView {
+     await this.callbacks.commit(
+       root,
+       () => {
+-        if (newSession) this.callbacks.newSession(newSession)
++        if (newSession) this.callbacks.newSession(newSession, runMetadata)
+         for (const value of metadata) this.callbacks.metadata(value)
+         this.render.publish()
+       },
+       () => {
+-        for (const status of finished) this.callbacks.finished(status)
++        for (const status of finished)
++          this.callbacks.finished(status, runMetadata)
+       }
+     )
+     if (this.closed) return

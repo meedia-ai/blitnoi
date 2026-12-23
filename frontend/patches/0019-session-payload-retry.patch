@@ -1,0 +1,116 @@
+--- a/frontend/app/src/SessionView.ts
++++ b/frontend/app/src/SessionView.ts
+@@ -72,14 +72,14 @@
+   /** Rebuilds the projections of the nodes a long run kept, before the
+    * stale fade (0.5 s after a run starts) could show on them. */
+   private staleTimer?: ReturnType<typeof setTimeout>
++  /** Wakes the pump when the earliest failed payload's cooldown ends: an
++   * idle page gets no layout change or message that would. */
++  private retryTimer?: ReturnType<typeof setTimeout>
+   private readonly dataframes = new SessionDataframes({
+     scope: () => this.callbacks.scope(),
+     binding: source =>
+       this.model && this.render.lazyBinding(this.model, source),
+-    payloads: () => {
+-      this.hasher ??= new SessionHashWorker()
+-      return (this.payloads ??= new SessionPayloads(this.hasher.verify))
+-    },
++    payloads: () => this.payloadStore(),
+     present: (size, visible, current, run) =>
+       this.presentation.enqueue(size, visible, current, run),
+     visible: binding => this.visible(binding.key),
+@@ -341,14 +341,14 @@
+       if (size > 32 * 1024 * 1024 - retainedBytes && retainedBytes > 0)
+         continue
+       this.waiting.delete(job)
+-      this.hasher ??= new SessionHashWorker()
+-      this.payloads ??= new SessionPayloads(this.hasher.verify)
++      const payloads = this.payloadStore()
+       const generation = integer(node.generation).toString()
+       const epoch = scope.epoch
+       let lease: PayloadLease
+       try {
+-        lease = this.payloads.acquire(scope, reference, this.visible(key))
++        lease = payloads.acquire(scope, reference, this.visible(key))
+       } catch (error) {
++        this.failed.set(job, Date.now())
+         void this.failedPayload(key, epoch, generation, error)
+         continue
+       }
+@@ -395,6 +395,42 @@
+           this.pump()
+         })
+     }
++    this.scheduleRetry()
++  }
++
++  private scheduleRetry(): void {
++    if (this.retryTimer || this.closed) return
++    // Only cooldowns still running: a payload already due but out of view
++    // waits for its position to show, which the viewport reports.
++    const now = Date.now()
++    const due = Math.min(
++      ...[...this.failed.values()]
++        .map(at => at + 30_000)
++        .filter(at => at > now)
++    )
++    if (due === Infinity) return
++    this.retryTimer = setTimeout(
++      () => {
++        this.retryTimer = undefined
++        this.pump()
++      },
++      due - now
++    )
++  }
++
++  /** A hash worker that failed (its script did not load, or it stopped
++   * answering) is replaced: otherwise every later payload of the page fails. */
++  private payloadStore(): SessionPayloads {
++    this.payloads ??= new SessionPayloads(bytes => this.hashWorker().verify(bytes))
++    return this.payloads
++  }
++
++  private hashWorker(): SessionHashWorker {
++    if (!this.hasher?.usable) {
++      this.hasher?.close()
++      this.hasher = new SessionHashWorker()
++    }
++    return this.hasher
+   }
+ 
+   private visible(key: string): boolean {
+@@ -408,9 +444,10 @@
+     key: string,
+     epoch: string,
+     generation: string,
+-    _error: unknown
++    error: unknown
+   ): Promise<void> {
+     if (!this.model || this.closed) return
++    console.warn("Session content unavailable, tried again when shown:", error)
+     const root = this.render.failed(this.model, key, epoch, generation)
+     if (root) await this.callbacks.commit(root, () => this.render.publish())
+   }
+@@ -422,6 +459,8 @@
+     this.fetching.clear()
+     this.waiting.clear()
+     this.failed.clear()
++    if (this.retryTimer) clearTimeout(this.retryTimer)
++    this.retryTimer = undefined
+     this.payloads?.cancelAll()
+   }
+   private cancelStaleTimer(): void {
+--- a/frontend/connection/src/SessionPayloads.ts
++++ b/frontend/connection/src/SessionPayloads.ts
+@@ -289,6 +289,10 @@
+   private readonly worker: Worker
+   private nextId = 0
+   private closed = false
++
++  get usable(): boolean {
++    return !this.closed
++  }
+   private readonly pending = new Map<
+     number,
+     {

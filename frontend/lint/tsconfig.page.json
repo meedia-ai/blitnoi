@@ -1,0 +1,12 @@
+{
+  // The page's shim and the components of bn.ext, which run in the page.
+  "extends": "./tsconfig.assets.json",
+  "compilerOptions": { "lib": ["es2023", "dom", "dom.iterable"] },
+  "files": [
+    "./page.d.ts",
+    "../../python/blitnoi/_browser_assets/shim.js",
+    "../../python/blitnoi/ext/_annotator/annotator.js",
+    "../../python/blitnoi/ext/_grid/grid.js",
+    "../../python/blitnoi/ext/_occ_viewer/src/index.js"
+  ]
+}

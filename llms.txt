@@ -1,0 +1,35 @@
+# Blitnoï
+
+> Blitnoï runs Streamlit apps on a Rust runtime: the same API, the same frontend, a server that serves many more viewers. Scripts import `blitnoi` (`import blitnoi as st`) and run with `blitnoi run app.py`. Blitnoï adds extensions that change nothing until used: keyword-only parameters of Streamlit's commands, names under `bn.ext`, and `blitnoi.*` options.
+
+Streamlit's own documentation describes the API: https://docs.streamlit.io/llms-full.txt. What differs, and what Blitnoï adds, is below. For an AI agent working in a project, `blitnoi skills` installs the `developing-with-blitnoi` skill, and `blitnoi docs st.<command>` or `blitnoi docs bn.ext.<name>` prints the current signature and docstring, with a "Blitnoï extensions" section for what Blitnoï adds.
+
+## Using Blitnoï
+
+- [Getting started](docs/getting-started.md): installing, running and testing an app, free-threaded Python, AI agents, migrating from Streamlit
+- [Compatibility](docs/compatibility.md): what works, area by area, how parity is checked, what differs
+- [Extensions](docs/extensions/README.md): every extension, its parameters, commands and options
+- [Skill reference of the extensions](python/blitnoi/_agents/skills/developing-with-blitnoi/references/blitnoi.md): which extension to use instead of which workaround, in short
+
+## Guides
+
+- [Background tasks](docs/background-tasks.md): `bn.ext.background_task`, work that outlives a run and reruns the session when it lands
+- [Following a service without polling](docs/polling.md): what `run_every` costs, and two ways that cost less
+- [Shared state](docs/shared-state.md): `bn.ext.server_state`, values every session shares, which rerun the sessions that show them
+- [Durable sessions](docs/sessions.md): sessions that outlive a lost connection, a reload and a restart
+- [Async apps](docs/async-apps.md): top-level await, async fragments, callbacks and streams
+- [Accounts and sign-in](docs/authentication.md): passwords the app manages, LDAP, roles, the gate
+- [Shared cache](docs/shared-cache.md): `st.cache_data` shared between replicas, through Redis or a bucket
+- [Object storage](docs/object-storage.md): uploads to a bucket, stored files served by ranges
+- [Observability](docs/observability.md): run metrics, traces, JSON logs
+- [Deploying an app](docs/deploy.md): a container image, reverse proxies, services, several replicas
+- [Security](docs/security.md): the WebSocket's protections, a tested Content-Security-Policy, a deployment checklist
+- [The app as an executable](docs/bundle.md): `blitnoi bundle`
+- [Annotating images](docs/image-annotation.md): `bn.ext.image_annotator`
+
+## Optional
+
+- [Architecture](docs/architecture.md): the components, the life of a run
+- [Performance](docs/performance.md): targets and measured results
+- [Specifications](docs/specs/new_features.md): the extensions' specifications, and the order they were built in
+- [Examples of the extensions](examples/bn-ext/README.md): two apps per extension

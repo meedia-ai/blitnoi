@@ -1,0 +1,414 @@
+--- a/frontend/app/src/App.tsx
++++ b/frontend/app/src/App.tsx
+@@ -918,6 +918,8 @@ export class App extends PureComponent<Props, State> {
+         metadata: metadata => this.handleSessionMetadata(metadata),
+         finished: (status, metadata) =>
+           this.handleScriptFinished(status, metadata),
++        restored: (runEvery, runId, running) =>
++          this.restorePageAutoRerun(runEvery, runId, running),
+         settled: () => this.setState({ renderRunSettled: true }),
+         failed: code =>
+           this.showError("Content unavailable", { message: code }),
+@@ -945,6 +947,16 @@ export class App extends PureComponent<Props, State> {
+           view.primePayload(body)
+         },
+         outcome: outcome => {
++          // The page change this command asked for may never run: show the
++          // page the server has.
++          if (
++            outcome.status ===
++              SessionProto.blitnoi.session.v1.CommandOutcome.Status
++                .OUTCOME_UNKNOWN ||
++            outcome.status ===
++              SessionProto.blitnoi.session.v1.CommandOutcome.Status.REJECTED
++          )
++            this.setState({ pendingPageScriptHash: null })
+           if (
+             outcome.status ===
+             SessionProto.blitnoi.session.v1.CommandOutcome.Status
+@@ -3020,6 +3032,27 @@ export class App extends PureComponent<Props, State> {
+     }
+   }
+ 
++  /**
++   * Blitnoï extension: the page timer of a session snapshot. The run it shows
++   * may have finished before the snapshot, with no finish left to arm the
++   * timer; one still running arms it when it finishes.
++   */
++  private restorePageAutoRerun(
++    runEvery: number,
++    runId: string,
++    running: boolean
++  ): void {
++    this.pageAutoRerunRunId = runId
++    this.suspendedPageAutoRerunSeconds = null
++    if (running) {
++      this.pendingPageAutoRerunSeconds = runEvery > 0 ? runEvery : undefined
++      return
++    }
++    this.pendingPageAutoRerunSeconds = undefined
++    if (runEvery > 0) this.armPageAutoRerun(runEvery)
++    else this.clearPageAutoRerun()
++  }
++
+   /**
+    * Start (or replace) the page-level `run_every` interval timer.
+    */
+@@ -3484,8 +3517,8 @@ export class App extends PureComponent<Props, State> {
+               : error instanceof Error && error.message === "value_too_large"
+                 ? "This action sends more data than the server accepts (server.maxMessageSize)."
+                 : `The session is not ready for this action (${String(
+-                  error instanceof Error ? error.message : error
+-                )}). Try again in a moment.`,
++                    error instanceof Error ? error.message : error
++                  )}). Try again in a moment.`,
+         })
+       }
+     } else {
+@@ -3685,10 +3718,9 @@ export class App extends PureComponent<Props, State> {
+       )
+       this.uploadClient.onFileURLsResponse({
+         responseId: requestId,
+-        errorMsg:
+-          translate(
+-            "Connection lost. Please wait for the app to reconnect, then try again."
+-          ),
++        errorMsg: translate(
++          "Connection lost. Please wait for the app to reconnect, then try again."
++        ),
+       })
+     }
+   }
+--- a/frontend/app/src/SessionView.test.ts
++++ b/frontend/app/src/SessionView.test.ts
+@@ -1,6 +1,6 @@
+ // Copyright (c) 2026 meeDIA. Licensed under Apache-2.0.
+ import { SessionState } from "@streamlit/connection"
+-import { type blitnoi, Element } from "@streamlit/protobuf"
++import { type blitnoi, Element, PageConfig } from "@streamlit/protobuf"
+ 
+ import { SessionView } from "./SessionView"
+ 
+@@ -31,7 +31,9 @@ const external = (
+   },
+ })
+ 
+-function view(): SessionView {
++function view(
++  restored: ConstructorParameters<typeof SessionView>[0]["restored"] = vi.fn()
++): SessionView {
+   return new SessionView({
+     commit: (_root, before, after) => {
+       before?.()
+@@ -43,6 +45,7 @@ function view(): SessionView {
+     finished: vi.fn(),
+     settled: vi.fn(),
+     failed: vi.fn(),
++    restored,
+     // No scope: payloads wait, none is fetched.
+     scope: () => undefined,
+     clearForm: vi.fn(),
+@@ -95,3 +98,57 @@ it("tracks the payloads of the nodes an update changes or removes", async () =>
+   expect(pending()).toBe("2")
+   session.close()
+ })
++
++it("tells the page's rerun interval of a snapshot, not of an update", async () => {
++  const state = new SessionState()
++  const config = (
++    runEvery?: number
++  ): blitnoi.session.v1.Metadata.$Properties => ({
++    kind: 13,
++    data: PageConfig.encode({
++      title: "Live",
++      ...(runEvery !== undefined && { runEvery }),
++    }).finish(),
++    activeScriptHash: "main",
++    key: "",
++  })
++  const snapshot = (
++    version: number,
++    metadata: blitnoi.session.v1.Metadata.$Properties[],
++    running: boolean
++  ): blitnoi.session.v1.Snapshot.$Properties => ({
++    protocolVersion: 1,
++    revision: revision(version),
++    nodes: [],
++    run: { runId: `run-${version}` },
++    running,
++    metadata,
++  })
++  const restored = vi.fn()
++  const session = view(restored)
++  const show = async (
++    value: blitnoi.session.v1.Snapshot.$Properties
++  ): Promise<void> => {
++    state.replaceSnapshot(value)
++    await session.update(
++      state,
++      value as unknown as blitnoi.session.v1.Snapshot
++    )
++  }
++  await show(snapshot(1, [config(5)], false))
++  expect(restored).toHaveBeenLastCalledWith(5, "run-1", false)
++  await show(snapshot(2, [config()], true))
++  expect(restored).toHaveBeenLastCalledWith(0, "run-2", true)
++  await show(snapshot(3, [], false))
++  expect(restored).toHaveBeenLastCalledWith(0, "run-3", false)
++  await session.update(
++    state,
++    state.apply({
++      baseVersion: 3,
++      revision: revision(4),
++      operations: [{ metadata: config(2) }],
++    })
++  )
++  expect(restored).toHaveBeenCalledTimes(3)
++  session.close()
++})
+--- a/frontend/app/src/SessionView.ts
++++ b/frontend/app/src/SessionView.ts
+@@ -21,6 +21,7 @@ import {
+   ForwardMsgMetadata,
+   Logo,
+   NewSession,
++  PageConfig,
+ } from "@streamlit/protobuf"
+ 
+ import { SessionDataframes } from "./SessionDataframes"
+@@ -44,6 +45,10 @@ interface Callbacks {
+   metadata: (metadata: blitnoi.session.v1.Metadata.$Properties) => void
+   /** A run's finish, with the run that finished. */
+   finished: (status: number, metadata: ForwardMsgMetadata) => void
++  /** A snapshot replaced the page: the interval of its page's reruns
++   * (`st.set_page_config(run_every=...)`), 0 without one, and the run it
++   * shows, still running or not. No finish follows for a run that ended. */
++  restored: (runEvery: number, runId: string, running: boolean) => void
+   /** The run has lasted `STALE_REBUILD_MS`: the renderers may show it. */
+   settled: () => void
+   failed: (code: string) => void
+@@ -197,6 +202,17 @@ export class SessionView {
+       () => {
+         for (const status of finished)
+           this.callbacks.finished(status, runMetadata)
++        if (snapshot && this.run) {
++          const config = metadata.find(({ kind }) => kind === 13)
++          this.callbacks.restored(
++            config
++              ? (PageConfig.decode(config.data ?? new Uint8Array()).runEvery ??
++                  0)
++              : 0,
++            this.run.runId ?? "",
++            value.running
++          )
++        }
+       }
+     )
+     if (this.closed) return
+--- a/frontend/lib/src/render-tree/BlockNode.ts
++++ b/frontend/lib/src/render-tree/BlockNode.ts
+@@ -92,6 +92,22 @@ export class BlockNode implements AppNode {
+   }
+ 
+   /** True if this Block has no children. */
++  /** This block with only some of its children, each possibly filtered in
++   * turn: `keptIndexes` are their positions in this one. */
++  public withFilteredChildren(
++    children: AppNode[],
++    _keptIndexes: readonly number[]
++  ): BlockNode {
++    return new BlockNode(
++      this.activeScriptHash,
++      children,
++      this.deltaBlock,
++      this.scriptRunId,
++      this.fragmentId,
++      this.deltaMsgReceivedAt
++    )
++  }
++
+   public get isEmpty(): boolean {
+     return this.children.length === 0
+   }
+--- a/frontend/lib/src/render-tree/SessionBlockNode.ts
++++ b/frontend/lib/src/render-tree/SessionBlockNode.ts
+@@ -114,6 +114,26 @@ export class SessionBlockNode extends BlockNode {
+     )
+   }
+ 
++  /** Still rendered through slots, with each child's key: while a page
++   * change is pending, the page shows its main script's elements alone, and
++   * a plain block would mount them again, then once more when the new page's
++   * run starts. */
++  override withFilteredChildren(
++    children: AppNode[],
++    keptIndexes: readonly number[]
++  ): SessionBlockNode {
++    return new SessionBlockNode(
++      this.activeScriptHash,
++      children,
++      keptIndexes.map(index => this.childKeys[index] ?? ""),
++      this.deltaBlock,
++      this.scriptRunId,
++      this.fragmentId,
++      this.groupStarts,
++      this.reactKeys
++    )
++  }
++
+   /** One slot per child, in order; created when a renderer first asks. */
+   get slots(): Slot[] {
+     this.slotList ??= this.children.map(
+--- a/frontend/lib/src/render-tree/SessionRenderTree.test.ts
++++ b/frontend/lib/src/render-tree/SessionRenderTree.test.ts
+@@ -5,7 +5,7 @@ import { type blitnoi, Block, Element, Transient } from "@streamlit/protobuf"
+ import { slotKeys } from "~lib/components/core/Block/SlotRenderer"
+ 
+ import type { ElementNode } from "./ElementNode"
+-import type { SessionBlockNode } from "./SessionBlockNode"
++import { SessionBlockNode } from "./SessionBlockNode"
+ import { SessionRenderTree } from "./SessionRenderTree"
+ import { TransientNode } from "./TransientNode"
+ 
+@@ -389,12 +389,13 @@ it("hydrates an Arrow field fetched apart and keeps the previous element meanwhi
+ const block = (
+   key: number,
+   path: number[],
+-  type: "flexContainer" | "tabContainer" | "tab" = "flexContainer"
++  type: "flexContainer" | "tabContainer" | "tab" | "card" = "flexContainer"
+ ): blitnoi.session.v1.Node.$Properties => {
+   const properties = Block.create({
+     type,
+     ...(type === "tabContainer" ? { tabContainer: {} } : {}),
+     ...(type === "tab" ? { tab: { label: "t" } } : {}),
++    ...(type === "card" ? { card: { label: "c" } } : {}),
+     ...(type === "flexContainer" ? { flexContainer: {} } : {}),
+   })
+   return {
+@@ -1026,3 +1027,65 @@ describe("pending skeletons", () => {
+     expect(at(plain.children, 0)).toBeInstanceOf(TransientNode)
+   })
+ })
++
++it("rebuilds a card whose body gets its first element", () => {
++  // A card shows its body and its header slot only once they hold something,
++  // which it reads itself: a notice to the body's slot would not reach it.
++  const state = new SessionState()
++  state.replaceSnapshot({
++    protocolVersion: 1,
++    revision: revision(1),
++    nodes: [
++      block(1, [0, 0], "card"),
++      block(2, [0, 0, 0]),
++      block(3, [0, 0, 1]),
++    ],
++  })
++  const renderer = new SessionRenderTree()
++  renderer.setRun("main", "first")
++  const main = renderer.snapshot(state).main as SessionBlockNode
++  const card = at(main.children, 0)
++  const listener = vi.fn()
++  at(main.slots, 0).subscribe(listener)
++  renderer.apply(
++    state,
++    state.apply({
++      baseVersion: 1,
++      revision: revision(2),
++      operations: [{ insert: node(4, [0, 0, 0, 0]) }],
++    })
++  )
++  renderer.publish()
++  expect(at(main.children, 0)).not.toBe(card)
++  expect(listener).toHaveBeenCalledOnce()
++})
++
++it("keeps the keys of the blocks a page change filters", () => {
++  // The page shows its main script's elements alone while the new page's run
++  // is pending: a plain block would mount them again.
++  const state = new SessionState()
++  state.replaceSnapshot({
++    protocolVersion: 1,
++    revision: revision(1),
++    nodes: [
++      { ...node(1, [0, 0]), activeScriptHash: "page" },
++      node(2, [0, 1]),
++      block(3, [0, 2]),
++      node(4, [0, 2, 0]),
++    ],
++  })
++  const renderer = new SessionRenderTree()
++  renderer.setRun("main", "first")
++  const before = renderer.snapshot(state)
++  const main = before.main as SessionBlockNode
++  const filtered = before.filterMainScriptElements("main")
++    .main as SessionBlockNode
++  expect(filtered).toBeInstanceOf(SessionBlockNode)
++  expect(filtered.childKeys).toEqual(["2", "3"])
++  expect(at(filtered.children, 0)).toBe(at(main.children, 1))
++  expect((at(filtered.children, 1) as SessionBlockNode).childKeys).toEqual([
++    "4",
++  ])
++  // The page itself is as it was.
++  expect(main.childKeys).toEqual(["1", "2", "3"])
++})
+--- a/frontend/lib/src/render-tree/SessionRenderTree.ts
++++ b/frontend/lib/src/render-tree/SessionRenderTree.ts
+@@ -380,8 +380,11 @@ export class SessionRenderTree {
+       const parentKey = this.keysByPath.get(parentPath.join("/"))
+       const parent = parentKey ? model.nodes.get(parentKey) : undefined
+       if (!parentKey || !parent) continue
++      // A tab container and a card render their children themselves: a card
++      // shows its body and its header slot only once they hold something.
++      const parentBlock = this.decode(parentKey, parent).block
+       const parentReads =
+-        Boolean(this.decode(parentKey, parent).block?.tabContainer) ||
++        Boolean(parentBlock?.tabContainer ?? parentBlock?.card) ||
+         isInLoadingBlock(parentPath)
+       if ((changedShape || parentReads) && !rebuild.has(parentKey)) {
+         rebuild.add(parentKey)
+--- a/frontend/lib/src/render-tree/visitors/FilterMainScriptElementsVisitor.ts
++++ b/frontend/lib/src/render-tree/visitors/FilterMainScriptElementsVisitor.ts
+@@ -15,7 +15,7 @@
+  */
+ 
+ import type { AppNode } from "~lib/render-tree/AppNode.interface"
+-import { BlockNode } from "~lib/render-tree/BlockNode"
++import type { BlockNode } from "~lib/render-tree/BlockNode"
+ import type { ElementNode } from "~lib/render-tree/ElementNode"
+ import { TransientNode } from "~lib/render-tree/TransientNode"
+ 
+@@ -55,14 +55,16 @@ export class FilterMainScriptElementsVisitor implements AppNodeVisitor<
+     }
+ 
+     let childrenChanged = false
+-    const newChildren = []
+-    for (const child of node.children) {
++    const newChildren: AppNode[] = []
++    const keptIndexes: number[] = []
++    for (const [index, child] of node.children.entries()) {
+       const filteredChild = child.accept(this)
+       if (filteredChild !== child) {
+         childrenChanged = true
+       }
+       if (filteredChild !== undefined) {
+         newChildren.push(filteredChild)
++        keptIndexes.push(index)
+       }
+     }
+ 
+@@ -73,14 +75,7 @@ export class FilterMainScriptElementsVisitor implements AppNodeVisitor<
+ 
+     // Drop retained elements on a page change: elements don't stay mounted
+     // across pages, and the page change already clears their widget state.
+-    return new BlockNode(
+-      node.activeScriptHash,
+-      newChildren,
+-      node.deltaBlock,
+-      node.scriptRunId,
+-      node.fragmentId,
+-      node.deltaMsgReceivedAt
+-    )
++    return node.withFilteredChildren(newChildren, keptIndexes)
+   }
+ 
+   visitTransientNode(node: TransientNode): AppNode | undefined {

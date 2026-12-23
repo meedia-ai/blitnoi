@@ -1,0 +1,26 @@
+--- a/frontend/app/src/components/SkillsNudgeToast/SkillsNudgeToast.tsx
++++ b/frontend/app/src/components/SkillsNudgeToast/SkillsNudgeToast.tsx
+@@ -193,7 +193,7 @@ function SkillsNudgeToast({
+               <StyledSkillsNudgeBody>
+                 {isError
+                   ? errorMessage
+-                  : "Enable the official skills for your Streamlit version so agents use current APIs."}
++                  : "Enable the official skills for your Blitnoï version so agents use current APIs."}
+               </StyledSkillsNudgeBody>
+ 
+               {/* Medium controls, like `st.button(size="medium")`, because the
+--- a/frontend/lib/src/components/elements/ExceptionElement/SkillsInstallCallout.tsx
++++ b/frontend/lib/src/components/elements/ExceptionElement/SkillsInstallCallout.tsx
+@@ -170,10 +170,10 @@ function SkillsInstallCallout({
+       // be confirmed as an unqualified success.
+       successDetail || "Skills enabled — your AI assistant is ready to help."
+     : isInstalling
+-      ? "Enabling Streamlit’s skills…"
++      ? "Enabling Blitnoï’s skills…"
+       : isError
+         ? `Couldn’t enable skills. ${errorMessage}`
+-        : "Enable Streamlit’s skills so your AI assistant can fix errors like this."
++        : "Enable Blitnoï’s skills so your AI assistant can fix errors like this."
+ 
+   // Hide (don't permanently dismiss) an idle callout while it isn't eligible —
+   // the mutually exclusive toast is up, the server stopped recommending, or

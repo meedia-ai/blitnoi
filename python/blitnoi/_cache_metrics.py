@@ -1,0 +1,370 @@
+# Copyright (c) Streamlit Inc. (2018-2022) Snowflake Inc. (2022-2026)
+# Copyright (c) 2026 meeDIA
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# Parts adapted from Streamlit 1.68's `streamlit.runtime.caching.cache_metrics`
+# and from the server-metrics part of its `cache_call_timer`, for Blitnoï.
+"""Per-function lookup, compute-duration, wait-duration, eviction, and
+background-refresh metrics for cached functions, which `/_stcore/metrics`
+serves under Streamlit's names: `cache_lookups`,
+`cache_compute_duration_seconds`, `cache_wait_duration_seconds`,
+`cache_evictions` and `cache_background_refreshes`.
+
+Each call to a cached function is one lookup: a hit if it returned a stored
+value, including one computed by another caller it waited for, or a miss if it
+ran the function. A call that stops or errors before it returns a stored value
+or runs the function is not counted.
+
+Counts live in a process-wide registry keyed by the same ``cache_type`` and
+``cache`` labels as ``cache_memory_bytes``, so they outlive the cache objects
+that are replaced when parameters change or caches are cleared. Counters only
+reset when the process restarts.
+
+Blitnoï adds the lookups its shared store answered
+(`blitnoi_cache_shared_hits`, docs/specs/speci_issue_5849.md), which the
+server serves with the run metrics only.
+"""
+
+from __future__ import annotations
+
+import bisect
+import math
+import threading
+import time
+from typing import Final, Literal, TypeAlias
+
+CACHE_LOOKUPS_FAMILY: Final = "cache_lookups"
+CACHE_COMPUTE_DURATION_FAMILY: Final = "cache_compute_duration_seconds"
+CACHE_EVICTIONS_FAMILY: Final = "cache_evictions"
+CACHE_BACKGROUND_REFRESHES_FAMILY: Final = "cache_background_refreshes"
+
+EvictionReason: TypeAlias = Literal[
+    "ttl", "max_entries", "max_size", "global_budget", "validate"
+]
+# What ran the cached function: a caller's cache miss, or a background refresh of
+# a stale entry.
+ComputeTrigger: TypeAlias = Literal["miss", "refresh"]
+# "skipped" means the refresh could not be scheduled: every refresh worker was
+# busy, background refresh is disabled, or the runtime cannot start threads.
+BackgroundRefreshResult: TypeAlias = Literal["success", "error", "skipped"]
+
+_BACKGROUND_REFRESH_RESULTS: Final[tuple[BackgroundRefreshResult, ...]] = (
+    "success",
+    "error",
+    "skipped",
+)
+
+# Bucket upper bounds in seconds, excluding +Inf. Cached functions range from
+# millisecond lookups to multi-minute queries or model loads, so the buckets
+# extend Prometheus's default 5 ms to 10 s range up to 5 minutes. Waits use the
+# same buckets, because a caller waits on another caller's computation.
+COMPUTE_DURATION_BUCKETS: Final[tuple[float, ...]] = (
+    0.005,
+    0.01,
+    0.025,
+    0.05,
+    0.1,
+    0.25,
+    0.5,
+    1.0,
+    2.5,
+    5.0,
+    10.0,
+    30.0,
+    60.0,
+    120.0,
+    300.0,
+)
+
+# Blitnoï's cache types, `cache_data` and `cache_resource`, by the label
+# Streamlit gives them.
+_CACHE_TYPE_LABELS: Final[dict[str, str]] = {
+    "cache_data": "st_cache_data",
+    "cache_resource": "st_cache_resource",
+}
+
+# Every reason that can apply to a cache type, emitted even at zero so queries
+# never see a missing series.
+_EVICTION_REASONS: Final[dict[str, tuple[EvictionReason, ...]]] = {
+    "cache_data": ("ttl", "max_entries", "max_size", "global_budget"),
+    "cache_resource": ("ttl", "max_entries", "validate"),
+}
+
+# A histogram as the server reads it: cumulative `(upper bound, count)` pairs,
+# `+Inf` last, then the sum and the count.
+Histogram: TypeAlias = tuple[list[tuple[float, int]], float, int]
+
+# One function's metrics, as the server reads them: the `cache_type` and
+# `cache` labels, the hits and the misses, the compute-duration histograms by
+# trigger, the wait-duration histogram, the evictions by reason, the background
+# refreshes by result (none for a foreground-only function), and the
+# shared-store hits.
+FunctionSnapshot: TypeAlias = tuple[
+    str,
+    str,
+    int,
+    int,
+    list[tuple[str, list[tuple[float, int]], float, int]],
+    Histogram,
+    list[tuple[str, int]],
+    list[tuple[str, int]],
+    int,
+]
+
+
+class _DurationHistogram:
+    """Mutable state for one duration histogram series."""
+
+    __slots__ = ("bucket_counts", "count", "sum")
+
+    def __init__(self) -> None:
+        # Per-bucket (non-cumulative) counts. The final slot is the +Inf bucket.
+        self.bucket_counts = [0] * (len(COMPUTE_DURATION_BUCKETS) + 1)
+        self.sum = 0.0
+        self.count = 0
+
+    def observe(self, bucket_index: int, seconds: float) -> None:
+        self.bucket_counts[bucket_index] += 1
+        self.sum += seconds
+        self.count += 1
+
+    def snapshot(self) -> tuple[list[int], float, int]:
+        return list(self.bucket_counts), self.sum, self.count
+
+
+def _bucket_index(seconds: float) -> int:
+    # bisect_left gives the first bucket whose bound is >= seconds, matching
+    # the inclusive ``le`` semantics of histogram buckets.
+    return bisect.bisect_left(COMPUTE_DURATION_BUCKETS, seconds)
+
+
+def _cumulative(snapshot: tuple[list[int], float, int]) -> Histogram:
+    bucket_counts, duration_sum, duration_count = snapshot
+    cumulative = 0
+    buckets: list[tuple[float, int]] = []
+    for bound, bucket_count in zip(
+        (*COMPUTE_DURATION_BUCKETS, math.inf), bucket_counts, strict=True
+    ):
+        cumulative += bucket_count
+        buckets.append((bound, cumulative))
+    return buckets, duration_sum, duration_count
+
+
+class FunctionCacheMetrics:
+    """Thread-safe counters for one cached function's ``cache_type`` and ``cache``
+    labels.
+
+    Each update holds a dedicated lock only for the integer additions, so
+    recording never extends the scope of a cache lock.
+    """
+
+    def __init__(self, cache_type: str, display_name: str) -> None:
+        self.labels = {
+            "cache_type": _CACHE_TYPE_LABELS[cache_type],
+            "cache": display_name,
+        }
+        self._lock = threading.Lock()
+        self._hits = 0
+        self._misses = 0
+        self._shared_hits = 0
+        self._durations: dict[ComputeTrigger, _DurationHistogram] = {
+            "miss": _DurationHistogram(),
+            "refresh": _DurationHistogram(),
+        }
+        self._wait_durations = _DurationHistogram()
+        self._evictions: dict[EvictionReason, int] = dict.fromkeys(
+            _EVICTION_REASONS[cache_type], 0
+        )
+        # Refresh series are only emitted for functions that use background
+        # refresh, so foreground-only functions don't carry always-zero series.
+        self._background_refresh = False
+        self._refreshes: dict[BackgroundRefreshResult, int] = dict.fromkeys(
+            _BACKGROUND_REFRESH_RESULTS, 0
+        )
+
+    def enable_background_refresh(self) -> None:
+        """Emit refresh series for this function, starting at zero."""
+        with self._lock:
+            self._background_refresh = True
+
+    def record_hit(self, *, shared: bool = False) -> None:
+        """A lookup found its value; `shared` when Blitnoï's shared store
+        answered it."""
+        with self._lock:
+            self._hits += 1
+            if shared:
+                self._shared_hits += 1
+
+    def record_miss(self) -> None:
+        with self._lock:
+            self._misses += 1
+
+    def record_compute_duration(
+        self, seconds: float, trigger: ComputeTrigger = "miss"
+    ) -> None:
+        bucket_index = _bucket_index(seconds)
+        with self._lock:
+            self._durations[trigger].observe(bucket_index, seconds)
+            if trigger == "refresh":
+                self._background_refresh = True
+
+    def record_wait_duration(self, seconds: float) -> None:
+        """Record one call's total time blocked on another caller's computation."""
+        bucket_index = _bucket_index(seconds)
+        with self._lock:
+            self._wait_durations.observe(bucket_index, seconds)
+
+    def record_evictions(self, reason: EvictionReason, count: int = 1) -> None:
+        with self._lock:
+            self._evictions[reason] = self._evictions.get(reason, 0) + count
+
+    def record_background_refresh(self, result: BackgroundRefreshResult) -> None:
+        with self._lock:
+            self._refreshes[result] += 1
+            self._background_refresh = True
+
+    def snapshot(self) -> FunctionSnapshot:
+        """This function's metrics, for the server."""
+        with self._lock:
+            hits = self._hits
+            misses = self._misses
+            shared_hits = self._shared_hits
+            background_refresh = self._background_refresh
+            triggers: tuple[ComputeTrigger, ...] = (
+                ("miss", "refresh") if background_refresh else ("miss",)
+            )
+            durations = {
+                trigger: self._durations[trigger].snapshot() for trigger in triggers
+            }
+            waits = self._wait_durations.snapshot()
+            evictions = sorted(self._evictions.items())
+            refreshes = (
+                [
+                    (result, self._refreshes[result])
+                    for result in _BACKGROUND_REFRESH_RESULTS
+                ]
+                if background_refresh
+                else []
+            )
+        histograms: list[tuple[str, list[tuple[float, int]], float, int]] = [
+            (trigger, *_cumulative(snapshot)) for trigger, snapshot in durations.items()
+        ]
+        return (
+            self.labels["cache_type"],
+            self.labels["cache"],
+            hits,
+            misses,
+            histograms,
+            _cumulative(waits),
+            list(evictions),
+            list(refreshes),
+            shared_hits,
+        )
+
+
+class CacheCallTimer:
+    """Records, in its function's metrics, one call that did not find its value
+    at first: a hit if another caller computed the value while this call
+    waited, a miss once it runs the function, the time it ran it, and the time
+    it waited.
+
+    Each ``begin_*`` is paired with its ``end_*``, and a phase may run more than
+    once (an async waiter can retry); ``finish()`` closes a phase left open by an
+    exception, and records the wait of a call that waited.
+    """
+
+    __slots__ = ("_compute_start", "_metrics", "_wait_start", "_wait_time", "_waited")
+
+    def __init__(self, metrics: FunctionCacheMetrics) -> None:
+        self._metrics = metrics
+        self._waited = False
+        self._wait_start: float | None = None
+        self._wait_time = 0.0
+        self._compute_start: float | None = None
+
+    def record_hit(self, *, shared: bool = False) -> None:
+        self._metrics.record_hit(shared=shared)
+
+    def begin_wait(self) -> None:
+        self._waited = True
+        self._wait_start = time.perf_counter()
+
+    def end_wait(self) -> None:
+        if self._wait_start is None:
+            return
+        self._wait_time += time.perf_counter() - self._wait_start
+        self._wait_start = None
+
+    def begin_compute(self) -> None:
+        """Start timing the cached function, and count the call as a miss."""
+        self._metrics.record_miss()
+        self._compute_start = time.perf_counter()
+
+    def end_compute(self) -> None:
+        if self._compute_start is None:
+            return
+        elapsed = time.perf_counter() - self._compute_start
+        self._compute_start = None
+        self._metrics.record_compute_duration(elapsed)
+
+    def finish(self) -> None:
+        """Close an open phase, and record the call's wait."""
+        if self._wait_start is not None:
+            self.end_wait()
+        if self._compute_start is not None:
+            self.end_compute()
+        if self._waited:
+            self._metrics.record_wait_duration(self._wait_time)
+
+
+class CacheMetrics:
+    """Process-wide registry of ``FunctionCacheMetrics``, served on the metrics
+    endpoint.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._functions: dict[tuple[str, str], FunctionCacheMetrics] = {}
+
+    def get_function_metrics(
+        self, cache_type: str, display_name: str
+    ) -> FunctionCacheMetrics:
+        """Return the metrics for a cached function, creating them on first use."""
+        key = (cache_type, display_name)
+        with self._lock:
+            metrics = self._functions.get(key)
+            if metrics is None:
+                metrics = self._functions[key] = FunctionCacheMetrics(
+                    cache_type, display_name
+                )
+            return metrics
+
+    def snapshot(self) -> list[FunctionSnapshot]:
+        """Every function's metrics, by cache type and then name."""
+        with self._lock:
+            functions = [
+                self._functions[key]
+                for key in sorted(
+                    self._functions, key=lambda k: (_CACHE_TYPE_LABELS[k[0]], k[1])
+                )
+            ]
+        return [metrics.snapshot() for metrics in functions]
+
+
+_cache_metrics = CacheMetrics()
+
+
+def get_cache_metrics() -> CacheMetrics:
+    """Return the process-wide cache metrics registry."""
+    return _cache_metrics

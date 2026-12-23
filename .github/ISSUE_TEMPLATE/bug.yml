@@ -1,0 +1,29 @@
+name: Bug report
+description: Something that works on Streamlit, or should work, does not on Blitnoï.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What you did, what you expected, and what happened instead, with the error and its traceback if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: script
+    attributes:
+      label: A script that shows it
+      description: The smallest app that does it. Say whether it behaves otherwise on Streamlit.
+      render: python
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: "`pip show blitnoi streamlit`, Python's (`python -VV`, free-threaded or not) and the browser's."
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: The system, and how the app is deployed (locally, a container, behind a proxy...).

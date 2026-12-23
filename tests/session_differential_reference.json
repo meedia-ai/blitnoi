@@ -1,0 +1,134 @@
+[
+ {
+  "title": "Differential",
+  "texts": [
+   "RUNS=2",
+   "NAME=Ada",
+   "VALUES=[3, 50, False, False, 'a', 'x', ['p'], 'n', '2026-10-05', '10:30:00', '#112233']",
+   "FRAG=2",
+   "END"
+  ],
+  "metric": [
+   "2"
+  ],
+  "alerts": [],
+  "toasts": [],
+  "table": [
+   "Car\n\n\t\n\nNotes\n\n\t\n\nPrice\n\n\n\n\nA\n\n\t\n\none\n\n\t\n\n1\n\n\n\n\nA\n\n\t\n\ntwo\n\n\t\n\n2\n\n\n\n\nB\n\n\t\n\nthree\n\n\t\n\n3"
+  ],
+  "sparse": [
+   false,
+   true,
+   false
+  ],
+  "labels": [
+   "Name",
+   "Count",
+   "Level",
+   "Agree",
+   "Dark",
+   "Choice",
+   "Pick",
+   "Many",
+   "Notes",
+   "Day",
+   "At",
+   "Color",
+   "Age\n\n(required)",
+   "Files"
+  ],
+  "uploader": [
+   "Files\n\nupload\n\nTéléverser\n\n200MB per file"
+  ],
+  "name": "Ada",
+  "count": "3",
+  "level": null,
+  "agree": false,
+  "dark": false,
+  "notes": "n",
+  "day": null,
+  "at": null,
+  "radio": [
+   true,
+   false,
+   false
+  ],
+  "chips": [
+   "p"
+  ],
+  "focused": "Name",
+  "seen": [
+   "{\"v\":\"yes\"}"
+  ]
+ },
+ {
+  "title": "Differential",
+  "texts": [
+   "RUNS=12",
+   "NAME=Bob",
+   "VALUES=[7, 51, True, True, 'b', 'x', ['p'], 'n', '2026-10-05', '10:30:00', '#112233']",
+   "FRAG=13",
+   "END"
+  ],
+  "metric": [
+   "12"
+  ],
+  "alerts": [],
+  "toasts": [
+   "Toasted!"
+  ],
+  "table": [
+   "Car\n\n\t\n\nNotes\n\n\t\n\nPrice\n\n\n\n\nA\n\n\t\n\none\n\n\t\n\n1\n\n\n\n\nA\n\n\t\n\ntwo\n\n\t\n\n2\n\n\n\n\nB\n\n\t\n\nthree\n\n\t\n\n3"
+  ],
+  "sparse": [
+   false,
+   true,
+   false
+  ],
+  "labels": [
+   "Name",
+   "Count",
+   "Level",
+   "Agree",
+   "Dark",
+   "Choice",
+   "Pick",
+   "Many",
+   "Notes",
+   "Day",
+   "At",
+   "Color",
+   "Age\n\n(required)",
+   "Files"
+  ],
+  "uploader": [
+   "Files\n\nupload\n\nTéléverser\n\n200MB per file"
+  ],
+  "name": "Bob",
+  "count": "7",
+  "level": null,
+  "agree": true,
+  "dark": true,
+  "notes": "n",
+  "day": null,
+  "at": null,
+  "radio": [
+   false,
+   true,
+   false
+  ],
+  "chips": [
+   "p"
+  ],
+  "focused": null,
+  "seen": [
+   "{\"v\":\"yes\"}"
+  ],
+  "runs": "RUNS=12"
+ },
+ {
+  "menu": "contrast\nSystem\nlight_mode\nLight\ndark_mode\nDark\nRerun\nR\nAuto rerun\nClear cache\nC\nPrint\nRecord screen\nMade with Blitnoï v{version}",
+  "grid": "CarNotesPriceAone1Atwo2Bthree3",
+  "errors": []
+ }
+]

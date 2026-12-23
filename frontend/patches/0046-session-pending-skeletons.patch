@@ -1,0 +1,428 @@
+--- a/frontend/lib/src/render-tree/SessionBlockNode.ts
++++ b/frontend/lib/src/render-tree/SessionBlockNode.ts
+@@ -3,6 +3,7 @@ import type { Block as BlockProto } from "@streamlit/protobuf"
+ 
+ import type { AppNode } from "./AppNode.interface"
+ import { BlockNode } from "./BlockNode"
++import type { ElementNode } from "./ElementNode"
+ import type { RetainedElement } from "./elementRetention"
+ 
+ /** A position among a block's children that the block's renderer watches
+@@ -81,7 +82,8 @@ export class SessionBlockNode extends BlockNode {
+     private readonly groupStarts: ReadonlySet<string> = new Set(),
+     /** The React key of each session node, kept across rebuilds. */
+     private readonly reactKeys?: Map<string, string>,
+-    retained?: readonly RetainedElement[]
++    retained?: readonly RetainedElement[],
++    pendingSkeleton?: ElementNode
+   ) {
+     super(
+       activeScriptHash,
+@@ -90,7 +92,25 @@ export class SessionBlockNode extends BlockNode {
+       scriptRunId,
+       fragmentId,
+       undefined,
+-      retained
++      retained,
++      pendingSkeleton
++    )
++  }
++
++  /** This block, still rendered through its slots, waiting for content
++   * under `skeleton` (`keepPreviousContentForSkeleton`). */
++  override withPendingSkeleton(skeleton: ElementNode): SessionBlockNode {
++    return new SessionBlockNode(
++      this.activeScriptHash,
++      this.children,
++      this.childKeys,
++      this.deltaBlock,
++      this.scriptRunId,
++      this.fragmentId,
++      this.groupStarts,
++      this.reactKeys,
++      this.retained,
++      skeleton
+     )
+   }
+ 
+--- a/frontend/lib/src/render-tree/SessionRenderTree.test.ts
++++ b/frontend/lib/src/render-tree/SessionRenderTree.test.ts
+@@ -838,3 +838,191 @@ describe("displaced elements", () => {
+     expect(cleared.renderSlots).toHaveLength(2)
+   })
+ })
++
++describe("pending skeletons", () => {
++  const skeleton = (key: number): blitnoi.session.v1.Node.$Properties => ({
++    ...node(key, [0, 0]),
++    generation: 2,
++    runId: "second",
++    content: {
++      kind: 0,
++      data: Element.encode({ skeleton: {} }).finish(),
++      hash: "skeleton",
++    },
++  })
++  const start = (): { state: SessionState; renderer: SessionRenderTree } => {
++    const state = new SessionState()
++    state.replaceSnapshot({
++      protocolVersion: 1,
++      revision: revision(1),
++      nodes: [node(1, [0, 0])],
++    })
++    const renderer = new SessionRenderTree()
++    renderer.setRun("main", "first")
++    renderer.snapshot(state)
++    renderer.setRun("main", "second")
++    return { state, renderer }
++  }
++  const writeSkeleton = (
++    state: SessionState,
++    renderer: SessionRenderTree
++  ): ElementNode =>
++    at(
++      renderer.apply(
++        state,
++        state.apply({
++          baseVersion: 1,
++          revision: revision(2),
++          operations: [
++            { runStarted: { runId: "second" } },
++            { replace: skeleton(1) },
++          ],
++        })
++      ).main.children,
++      0
++    ) as ElementNode
++
++  it("keeps the previous run's content mounted under a skeleton until new content replaces it", () => {
++    const { state, renderer } = start()
++    const waiting = writeSkeleton(state, renderer)
++    expect(waiting.element.markdown?.body).toBe("same")
++    expect(waiting.scriptRunId).toBe("first")
++    expect(waiting.pendingSkeleton?.element.type).toBe("skeleton")
++    expect(waiting.pendingSkeleton?.scriptRunId).toBe("second")
++    const replaced = at(
++      renderer.apply(
++        state,
++        state.apply({
++          baseVersion: 2,
++          revision: revision(3),
++          operations: [
++            {
++              replace: {
++                ...node(1, [0, 0]),
++                generation: 3,
++                runId: "second",
++                content: { kind: 0, data: content("new"), hash: "new" },
++              },
++            },
++          ],
++        })
++      ).main.children,
++      0
++    ) as ElementNode
++    expect(replaced.element.markdown?.body).toBe("new")
++    expect(replaced.pendingSkeleton).toBeUndefined()
++  })
++
++  it("lets the skeleton take the slot when the run finishes without new content", () => {
++    const { state, renderer } = start()
++    expect(writeSkeleton(state, renderer).pendingSkeleton).toBeDefined()
++    const finished = at(
++      renderer.apply(
++        state,
++        state.apply({
++          baseVersion: 2,
++          revision: revision(3),
++          operations: [{ runFinished: { status: 0, runId: "second" } }],
++        })
++      ).main.children,
++      0
++    ) as ElementNode
++    expect(finished.element.type).toBe("skeleton")
++    expect(finished.pendingSkeleton).toBeUndefined()
++  })
++
++  it("shows a skeleton at once where nothing visible was before", () => {
++    const state = new SessionState()
++    state.replaceSnapshot({
++      protocolVersion: 1,
++      revision: revision(1),
++      nodes: [
++        {
++          ...node(1, [0, 0]),
++          content: {
++            kind: 0,
++            data: Element.encode({ empty: {} }).finish(),
++            hash: "empty",
++          },
++        },
++      ],
++    })
++    const renderer = new SessionRenderTree()
++    renderer.setRun("main", "first")
++    renderer.snapshot(state)
++    renderer.setRun("main", "second")
++    const shown = writeSkeleton(state, renderer)
++    expect(shown.element.type).toBe("skeleton")
++    expect(shown.pendingSkeleton).toBeUndefined()
++  })
++
++  it("rebuilds a loading block when a descendant changes, as it reads them", () => {
++    const loading = (
++      key: number,
++      path: number[]
++    ): blitnoi.session.v1.Node.$Properties => ({
++      ...block(key, path),
++      content: {
++        kind: 1,
++        data: Block.encode({
++          flexContainer: {},
++          loading: { skeletonHeight: { pixelHeight: 80 } },
++        }).finish(),
++        hash: "loading",
++      },
++    })
++    const state = new SessionState()
++    state.replaceSnapshot({
++      protocolVersion: 1,
++      revision: revision(1),
++      nodes: [
++        loading(1, [0, 0]),
++        block(2, [0, 0, 0]),
++        node(3, [0, 0, 0, 0]),
++        block(4, [0, 1]),
++        node(5, [0, 1, 0]),
++      ],
++    })
++    const renderer = new SessionRenderTree()
++    renderer.setRun("main", "first")
++    const before = renderer.snapshot(state)
++    const loadingBlock = at(before.main.children, 0) as SessionBlockNode
++    const inner = at(loadingBlock.children, 0) as SessionBlockNode
++    const plain = at(before.main.children, 1) as SessionBlockNode
++    renderer.setRun("main", "second")
++    const spinner = (
++      key: number,
++      path: number[]
++    ): blitnoi.session.v1.Operation.$Properties => ({
++      transients: {
++        key,
++        path,
++        runId: "second",
++        elements: Transient.encode({
++          elements: [
++            { spinner: { text: "Loading...", inSkeletonSlot: true } },
++          ],
++        }).finish(),
++      },
++    })
++    const after = renderer.apply(
++      state,
++      state.apply({
++        baseVersion: 1,
++        revision: revision(2),
++        operations: [spinner(3, [0, 0, 0, 0]), spinner(5, [0, 1, 0])],
++      })
++    )
++    // The loading block and the block between are new nodes, so the
++    // skeleton finds the spinner that labels it.
++    const rebuilt = at(after.main.children, 0) as SessionBlockNode
++    expect(rebuilt).not.toBe(loadingBlock)
++    expect(at(rebuilt.children, 0)).not.toBe(inner)
++    expect(
++      at((at(rebuilt.children, 0) as SessionBlockNode).children, 0)
++    ).toBeInstanceOf(TransientNode)
++    // Any other block keeps its node, its changed child replaced in place.
++    expect(at(after.main.children, 1)).toBe(plain)
++    expect(at(plain.children, 0)).toBeInstanceOf(TransientNode)
++  })
++})
+--- a/frontend/lib/src/render-tree/SessionRenderTree.ts
++++ b/frontend/lib/src/render-tree/SessionRenderTree.ts
+@@ -19,7 +19,11 @@ import {
+   VegaLiteChart,
+ } from "@streamlit/protobuf"
+ 
+-import { getElementId, makeElementWithInfoText } from "~lib/util/utils"
++import {
++  getElementId,
++  makeElementWithInfoText,
++  notNullOrUndefined,
++} from "~lib/util/utils"
+ 
+ import type { AppNode } from "./AppNode.interface"
+ import { AppRoot } from "./AppRoot"
+@@ -31,6 +35,7 @@ import {
+   type RetainedElement,
+ } from "./elementRetention"
+ import { SessionBlockNode, type Slot, SLOT_GROUP } from "./SessionBlockNode"
++import { keepPreviousContentForSkeleton } from "./skeletonUtils"
+ import { TransientNode } from "./TransientNode"
+ 
+ const samePath = (a: number[], b: number[]): boolean =>
+@@ -161,7 +166,13 @@ export class SessionRenderTree {
+    * until a later position takes them back or the run clears them
+    * (`elementRetention.ts`): by block node key, or `root:<index>`. */
+   private readonly retained = new Map<string, readonly RetainedElement[]>()
+-  /** The run being applied has finished: retained elements are dropped. */
++  /** The nodes whose projection keeps a previous run's content mounted
++   * under the skeleton the server now holds there
++   * (`keepPreviousContentForSkeleton`), until new content replaces the
++   * skeleton or a run that clears stale nodes finishes. */
++  private readonly pendingSkeletons = new Set<string>()
++  /** The run being applied has finished: retained elements are dropped,
++   * and skeletons kept waiting take their slots. */
+   private sweeping = false
+   private root: AppRoot | undefined
+   private rootLogo: Logo | null = null
+@@ -217,6 +228,7 @@ export class SessionRenderTree {
+     this.shapes.clear()
+     this.groupStarts.clear()
+     this.retained.clear()
++    this.pendingSkeletons.clear()
+     this.roots.length = 0
+     this.root = undefined
+     this.touched.clear()
+@@ -245,11 +257,16 @@ export class SessionRenderTree {
+       const finished = operation.runFinished
+       return finished ? CLEARING_FINISHES.has(finished.status ?? 0) : false
+     })
+-    if (this.sweeping)
++    if (this.sweeping) {
+       for (const holder of this.retained.keys()) {
+         if (holder.startsWith("root:")) dirtyRoots.add(Number(holder.slice(5)))
+         else if (model.nodes.has(holder)) rebuild.add(holder)
+       }
++      // As the stock `ClearStaleNodeVisitor`: no new content replaced the
++      // skeleton during the run, so it takes the slot.
++      for (const key of this.pendingSkeletons)
++        if (model.nodes.has(key)) rebuild.add(key)
++    }
+     // A node kept by a run that this update leaves in progress would show as
+     // stale next to the run's own output, so its projection takes the new
+     // run identity, but only once the run has lasted long enough for the
+@@ -298,6 +315,7 @@ export class SessionRenderTree {
+       this.reactKeys.delete(key)
+       this.identities.delete(key)
+       this.retained.delete(key)
++      this.pendingSkeletons.delete(key)
+     }
+     for (const key of update.changed) {
+       const node = model.nodes.get(key)
+@@ -329,6 +347,27 @@ export class SessionRenderTree {
+         worklist.push(key)
+       }
+     }
++    // A loading block (`Block.loading`) reads its descendants: whether they
++    // hold the run's content, and the spinner that labels its skeleton
++    // (`getLoadingBlockState`). Whether a block is one or lies in one, by
++    // path, for this pass.
++    const inLoadingBlock = new Map<string, boolean>()
++    const isInLoadingBlock = (path: readonly number[]): boolean => {
++      if (path.length <= 1) return false
++      const text = path.join("/")
++      let inside = inLoadingBlock.get(text)
++      if (inside === undefined) {
++        const key = this.keysByPath.get(text)
++        const node = key === undefined ? undefined : model.nodes.get(key)
++        inside =
++          (key !== undefined &&
++            node !== undefined &&
++            notNullOrUndefined(this.decode(key, node).block?.loading)) ||
++          isInLoadingBlock(path.slice(0, -1))
++        inLoadingBlock.set(text, inside)
++      }
++      return inside
++    }
+     for (let key = worklist.pop(); key !== undefined; key = worklist.pop()) {
+       const node = model.nodes.get(key)
+       if (!node) continue
+@@ -341,9 +380,9 @@ export class SessionRenderTree {
+       const parentKey = this.keysByPath.get(parentPath.join("/"))
+       const parent = parentKey ? model.nodes.get(parentKey) : undefined
+       if (!parentKey || !parent) continue
+-      const parentReads = Boolean(
+-        this.decode(parentKey, parent).block?.tabContainer
+-      )
++      const parentReads =
++        Boolean(this.decode(parentKey, parent).block?.tabContainer) ||
++        isInLoadingBlock(parentPath)
+       if ((changedShape || parentReads) && !rebuild.has(parentKey)) {
+         rebuild.add(parentKey)
+         worklist.push(parentKey)
+@@ -404,7 +443,9 @@ export class SessionRenderTree {
+       built.add(key)
+       const decoded = this.decode(key, node)
+       const identity = this.identityOf(node, decoded)
+-      if (this.identities.get(key) !== identity) {
++      const previousIdentity = this.identities.get(key)
++      const previousReactKey = this.reactKeys.get(key)
++      if (previousIdentity !== identity) {
+         // A node whose content is another element takes that element's ID
+         // as its React key: a retained element with that ID, kept mounted
+         // under it, is taken back without mounting again.
+@@ -474,6 +515,16 @@ export class SessionRenderTree {
+         node.runId,
+         node.activeScriptHash
+       )
++      const kept = this.keepUnderSkeleton(previous, rendered)
++      if (kept) {
++        // The previous content stays mounted under its own React key.
++        rendered = kept
++        this.pendingSkeletons.add(key)
++        if (previousIdentity === undefined) this.identities.delete(key)
++        else this.identities.set(key, previousIdentity)
++        if (previousReactKey === undefined) this.reactKeys.delete(key)
++        else this.reactKeys.set(key, previousReactKey)
++      } else this.pendingSkeletons.delete(key)
+       this.rendered.set(key, rendered)
+       this.shapes.set(key, this.shapeOf(key, node))
+       return rendered
+@@ -587,6 +638,7 @@ export class SessionRenderTree {
+           prev,
+           next,
+           scriptRunId: this.runId,
++          children,
+         })
+     }
+     if (retained.length > 0) this.retained.set(holder, retained)
+@@ -594,6 +646,37 @@ export class SessionRenderTree {
+     return retained
+   }
+ 
++  /** The projection that keeps a previous run's content under the skeleton
++   * now `rendered` at its node, as the stock tree does for a skeleton
++   * delta (#17924), or undefined when the skeleton takes the slot: a
++   * finished run that clears stale nodes lets it take the slot. The slot's
++   * transient elements are the node's current ones. */
++  private keepUnderSkeleton(
++    previous: AppNode | undefined,
++    rendered: AppNode
++  ): AppNode | undefined {
++    const anchor =
++      rendered instanceof TransientNode ? rendered.anchor : rendered
++    if (
++      this.sweeping ||
++      previous === undefined ||
++      !(anchor instanceof ElementNode) ||
++      anchor.element.type !== "skeleton"
++    )
++      return undefined
++    const kept = keepPreviousContentForSkeleton(
++      previous instanceof TransientNode ? previous.anchor : previous,
++      anchor
++    )
++    if (kept === undefined || !(rendered instanceof TransientNode)) return kept
++    return new TransientNode(
++      rendered.scriptRunId,
++      kept,
++      rendered.transientNodes,
++      rendered.deltaMsgReceivedAt
++    )
++  }
++
+   /** The element ID of a node's content, "" for none: the ID of the
+    * element being completed when its large fields are still on their way,
+    * so that its placeholder takes the element's React key. */

@@ -1,0 +1,134 @@
+--- /dev/null
++++ b/frontend/connection/src/SessionSocket.test.ts
+@@ -0,0 +1,59 @@
++import { afterEach, describe, expect, it, vi } from "vitest"
++
++import { createSessionSocket, type SessionSocket } from "./SessionSocket"
++
++afterEach(() => {
++  delete window.__blitnoiCreateSessionSocket
++  vi.unstubAllGlobals()
++})
++
++describe("session socket selection", () => {
++  it("uses the browser socket for a server session", async () => {
++    const socket = {} as SessionSocket
++    const constructor = vi.fn(function () {
++      return socket
++    })
++    vi.stubGlobal("WebSocket", constructor)
++    expect(
++      await createSessionSocket("wss://app/_blitnoi/session", [
++        "blitnoi.session.v1",
++      ])
++    ).toBe(socket)
++    expect(constructor).toHaveBeenCalledWith("wss://app/_blitnoi/session", [
++      "blitnoi.session.v1",
++    ])
++  })
++
++  it("awaits the local runtime and never opens a network socket", async () => {
++    const constructor = vi.fn()
++    vi.stubGlobal("WebSocket", constructor)
++    let ready!: (socket: SessionSocket) => void
++    window.__blitnoiCreateSessionSocket = vi.fn(
++      () =>
++        new Promise<SessionSocket>(resolve => {
++          ready = resolve
++        })
++    )
++    const opened = vi.fn()
++    const connecting = createSessionSocket(
++      "ws://app/_blitnoi/session",
++      []
++    ).then(opened)
++    await Promise.resolve()
++    expect(opened).not.toHaveBeenCalled()
++    const socket = {} as SessionSocket
++    ready(socket)
++    await connecting
++    expect(opened).toHaveBeenCalledWith(socket)
++    expect(constructor).not.toHaveBeenCalled()
++  })
++
++  it("propagates runtime startup failure", async () => {
++    window.__blitnoiCreateSessionSocket = async () => {
++      throw new Error("wheel unavailable")
++    }
++    await expect(
++      createSessionSocket("ws://app/_blitnoi/session", [])
++    ).rejects.toThrow("wheel unavailable")
++  })
++})
+--- /dev/null
++++ b/frontend/connection/src/SessionSocket.ts
+@@ -0,0 +1,24 @@
++/** Transport surface shared by the server socket and the Pyodide worker. */
++export type SessionSocket = Pick<
++  WebSocket,
++  "binaryType" | "readyState" | "send" | "close" | "addEventListener"
++>
++
++declare global {
++  interface Window {
++    __blitnoiCreateSessionSocket?: (
++      url: string,
++      protocols: string[]
++    ) => Promise<SessionSocket>
++  }
++}
++
++/** The pack bootstrap supplies the local factory before the app loads. */
++export function createSessionSocket(
++  url: string,
++  protocols: string[]
++): Promise<SessionSocket> {
++  return window.__blitnoiCreateSessionSocket
++    ? window.__blitnoiCreateSessionSocket(url, protocols)
++    : Promise.resolve(new WebSocket(url, protocols))
++}
+--- a/frontend/connection/src/WebsocketConnection.tsx
++++ b/frontend/connection/src/WebsocketConnection.tsx
+@@ -24,6 +24,7 @@ import {
+ } from "@streamlit/utils"
+ 
+ import { SessionTransport, type SessionCallbacks } from "./SessionTransport"
++import { createSessionSocket, type SessionSocket } from "./SessionSocket"
+ import { ConnectionState } from "./ConnectionState"
+ import {
+   PING_MAXIMUM_RETRY_PERIOD_MS,
+@@ -239,7 +240,7 @@ export class WebsocketConnection {
+   /**
+    * The WebSocket object we're connecting with.
+    */
+-  private websocket?: WebSocket
++  private websocket?: SessionSocket
+ 
+   /**
+    * The AsyncPingRequest returned by doInitPings.
+@@ -730,10 +731,23 @@ export class WebsocketConnection {
+       await this.sessionTransport.prepare()
+     }
+     const sessionTokens = await this.getSessionTokens()
+-    this.websocket = new WebSocket(uri, [
++    const protocols = [
+       this.sessionTransport ? "blitnoi.session.v1" : "streamlit",
+       ...sessionTokens,
+-    ])
++    ]
++    try {
++      const socket = this.sessionTransport
++        ? await createSessionSocket(uri, protocols)
++        : new WebSocket(uri, protocols)
++      if (this.state !== ConnectionState.CONNECTING) {
++        socket.close()
++        return
++      }
++      this.websocket = socket
++    } catch (error) {
++      this.stepFsm("FATAL_ERROR", `Cannot open session: ${String(error)}`)
++      return
++    }
+     this.websocket.binaryType = "arraybuffer"
+ 
+     this.setConnectionTimeout(uri)

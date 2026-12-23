@@ -1,0 +1,16 @@
+name: Feature request
+description: Something Blitnoï could add or do better.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: The need
+      description: What you are trying to do, and what stands in the way. Link the Streamlit issue if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: An idea of how
+      description: Optional. Extensions are keyword-only parameters of Streamlit's commands, names under `bn.ext`, or `blitnoi.*` options (docs/specs/extensions_policy.md).

@@ -1,0 +1,413 @@
+--- a/frontend/connection/src/SessionPayloads.ts
++++ b/frontend/connection/src/SessionPayloads.ts
+@@ -289,11 +289,8 @@
+   }
+ 
+   private finish(job: Job, error?: Error): void {
+-    for (const [key, candidate] of this.jobs) {
+-      if (candidate === job) {
+-        this.jobs.delete(key)
+-        break
+-      }
++    if (this.jobs.get(job.key) === job) {
++      this.jobs.delete(job.key)
+     }
+     if (error) job.reject(error)
+   }
+--- a/frontend/connection/src/SessionSocketRing.test.ts
++++ b/frontend/connection/src/SessionSocketRing.test.ts
+@@ -38,6 +38,20 @@
+     expect(consumer.pull(1).map(f => f.seq)).toEqual([2])
+   })
+ 
++  it("refuses smaller frames after a capacity overflow until the ring drains", () => {
++    const ring = allocateRing(4096)
++    const producer = new RingProducer(ring)
++    const consumer = new RingConsumer(ring)
++    expect(producer.push(1, frame(1, 1600))).toBe(true)
++    expect(producer.push(2, frame(2, 1600))).toBe(true)
++    expect(producer.push(3, frame(3, 1600))).toBe(false)
++    // Frame 4 would fit in the remaining bytes, but 3 was skipped by overflow.
++    expect(producer.push(4, frame(4, 16))).toBe(false)
++    expect(consumer.pull(0).map(f => f.seq)).toEqual([1, 2])
++    expect(producer.push(5, frame(5, 16))).toBe(true)
++    expect(consumer.pull(4).map(f => f.seq)).toEqual([5])
++  })
++
+   it("wraps around its end and refuses what does not fit", () => {
+     const ring = allocateRing(4096)
+     const producer = new RingProducer(ring)
+--- a/frontend/connection/src/SessionSocketRing.ts
++++ b/frontend/connection/src/SessionSocketRing.ts
+@@ -60,13 +60,16 @@
+ /** The worker's end: writes frames while there is room for them. */
+ export class RingProducer {
+   private readonly ring: ReturnType<typeof layout>
++  private overflowed = false
+   constructor(buffer: SharedArrayBuffer) {
+     this.ring = layout(buffer)
+   }
+ 
+   /** Writes frame `seq`; false when it does not fit, in which case it is
+    * left to the posted message. A frame over half the ring never fits, so
+-   * that one frame cannot starve the ones behind it. */
++   * that one frame cannot starve the ones behind it; once buffered frames
++   * fill the ring, smaller frames wait for the consumer to drain it so they
++   * do not wedge behind the skipped sequence. */
+   push(seq: number, data: Uint8Array): boolean {
+     const { header, words, bytes, size } = this.ring
+     const needed = padded(data.length)
+@@ -74,7 +77,11 @@
+     const write = Atomics.load(header, WRITE)
+     const read = Atomics.load(header, READ)
+     const used = (write - read) | 0
+-    if (needed > size - used) return false
++    if (used === 0) this.overflowed = false
++    if (this.overflowed || needed > size - used) {
++      this.overflowed = true
++      return false
++    }
+     const mask = size - 1
+     words[(write & mask) >> 2] = seq
+     words[((write + 4) & mask) >> 2] = data.length
+--- a/frontend/connection/src/SessionState.ts
++++ b/frontend/connection/src/SessionState.ts
+@@ -3,7 +3,7 @@
+ import { blake3 } from "@noble/hashes/blake3.js"
+ import { bytesToHex } from "@noble/hashes/utils.js"
+ 
+-import { blitnoi, type WidgetStates } from "@streamlit/protobuf"
++import { blitnoi, WidgetState, type WidgetStates } from "@streamlit/protobuf"
+ 
+ const protocol = blitnoi.session.v1
+ export type SessionNode = blitnoi.session.v1.Node
+@@ -56,6 +56,7 @@
+   /** The server's retained widget state at `revision`, the base of widget
+    * patches (S-20); undefined until a snapshot or update carried it. */
+   widgets: WidgetStates.$Properties | undefined
++  private widgetBytes: ReadonlyMap<string, Uint8Array> | undefined
+ 
+   constructor(
+     public maxNodes = 20_000,
+@@ -69,6 +70,20 @@
+     this.maxDepth = maxDepth
+   }
+ 
++  /** Encoded baseline widgets by ID, cached across reruns while `widgets` is
++   * unchanged so each interaction only encodes the current widget values. */
++  encodedWidgets(): ReadonlyMap<string, Uint8Array> | undefined {
++    const widgets = this.widgets?.widgets
++    if (!widgets) return undefined
++    this.widgetBytes ??= new Map(
++      widgets.map(widget => [
++        widget.id ?? "",
++        WidgetState.encode(widget).finish(),
++      ])
++    )
++    return this.widgetBytes
++  }
++
+   apply(update: blitnoi.session.v1.Update.$Properties): AppliedSessionUpdate {
+     const revision = update.revision
+     if (!revision || revision.epoch !== this.revision.epoch) {
+@@ -90,6 +105,7 @@
+       fragmentId: string
+       activeScriptHash: string
+     }[] = []
++    const touchedParents = new Map<string, string>()
+     let widgets = this.widgets
+     const replace = (node: SessionNode): void => {
+       const key = integer(node.key).toString()
+@@ -102,6 +118,7 @@
+       if (previous) this.paths.delete(previous.path.join("/"))
+       this.nodes.set(key, node)
+       this.paths.set(path, key)
++      touchedParents.clear()
+       changed.add(key)
+       removed.delete(key)
+       if (this.nodes.size > this.maxNodes)
+@@ -145,8 +162,10 @@
+       } else changed.add(key)
+     }
+     const touchParents = (node: SessionNode, runId: string): void => {
+-      for (let depth = 2; depth < node.path.length; depth++) {
+-        const key = this.paths.get(node.path.slice(0, depth).join("/"))
++      for (let depth = node.path.length - 1; depth >= 2; depth--) {
++        const parentPath = node.path.slice(0, depth).join("/")
++        if (touchedParents.get(parentPath) === runId) break
++        const key = this.paths.get(parentPath)
+         const parent = key ? this.nodes.get(key) : undefined
+         if (
+           !key ||
+@@ -156,6 +175,7 @@
+           throw new Error("missing_parent")
+         }
+         renew(key, parent, runId)
++        touchedParents.set(parentPath, runId)
+       }
+     }
+     try {
+@@ -197,6 +217,7 @@
+               for (let key = first; key <= last; key++) visit(key.toString())
+           }
+         } else if (operation.remove) {
++          touchedParents.clear()
+           for (const value of operation.remove.keys ?? []) {
+             const node = existing(value)
+             const key = integer(value).toString()
+@@ -259,7 +280,10 @@
+       throw error
+     }
+     this.revision = { ...revision }
+-    this.widgets = widgets
++    if (widgets !== this.widgets) {
++      this.widgets = widgets
++      this.widgetBytes = undefined
++    }
+     for (const key of changed) renewed.delete(key)
+     return { changed, removed, renewed, operations: update.operations ?? [] }
+   }
+@@ -299,6 +323,7 @@
+     for (const [path, key] of replacement.paths) this.paths.set(path, key)
+     this.revision = { ...snapshot.revision }
+     this.widgets = snapshot.widgets ?? undefined
++    this.widgetBytes = undefined
+   }
+ 
+   private validateNode(node: SessionNode): void {
+--- a/frontend/connection/src/SessionTransport.test.ts
++++ b/frontend/connection/src/SessionTransport.test.ts
+@@ -1045,3 +1045,24 @@
+   )
+   client.close()
+ })
++
++it("evicts the oldest effect source epoch instead of failing after 1024 epochs", async () => {
++  const { client, callbacks } = setup()
++  await client.receive(welcome())
++  for (let index = 1; index <= 1025; index += 1) {
++    await client.receive(
++      frame({
++        connectionGeneration: 1,
++        effect: {
++          seq: index,
++          sourceEpoch: `epoch-${index}`,
++          afterVersion: 0,
++          operation: { metadata: { kind: 1003, data: new Uint8Array([1]) } },
++        },
++      })
++    )
++  }
++  expect(callbacks.failed).not.toHaveBeenCalled()
++  expect(callbacks.effect).toHaveBeenCalledTimes(1025)
++  client.close()
++})
+--- a/frontend/connection/src/SessionTransport.ts
++++ b/frontend/connection/src/SessionTransport.ts
+@@ -553,8 +553,13 @@
+     rerun: ClientState.$Properties
+   ): blitnoi.session.v1.WidgetPatch.$Properties | undefined {
+     const widgets = rerun.widgetStates?.widgets
+-    const base = this.state.widgets?.widgets
+-    if (!this.widgetPatches || !widgets || !base || !this.state.revision.epoch)
++    const prior = this.state.encodedWidgets()
++    if (
++      !this.widgetPatches ||
++      !widgets ||
++      !prior ||
++      !this.state.revision.epoch
++    )
+       return undefined
+     // An earlier rerun still unfinished replaces the server's widgets when it
+     // starts, which makes a patch against this base stale: resent as full
+@@ -562,18 +567,13 @@
+     // and undo them. Behind an unfinished rerun the full state is sent.
+     for (const entry of this.commands.values())
+       if (entry.rerun) return undefined
+-    const encode = (widget: WidgetState.$Properties): Uint8Array =>
+-      WidgetState.encode(widget).finish()
+-    const prior = new Map(
+-      base.map(widget => [widget.id ?? "", encode(widget)])
+-    )
+     const changes: WidgetState.$Properties[] = []
+     const seen = new Set<string>()
+     for (const widget of widgets) {
+       const id = widget.id ?? ""
+       seen.add(id)
+       const before = prior.get(id)
+-      const bytes = encode(widget)
++      const bytes = WidgetState.encode(widget).finish()
+       if (
+         before?.length !== bytes.length ||
+         before.some((value, index) => value !== bytes[index])
+@@ -963,14 +963,20 @@
+         effect.sourceEpoch || this.state.revision.epoch || ""
+       if (!sourceEpoch || sourceEpoch.length > 128)
+         throw new Error("invalid_effect")
+-      if (!this.seenEffects.has(sourceEpoch) && this.seenEffects.size >= 1024)
+-        throw new Error("effect_history_full")
++      if (
++        !this.seenEffects.has(sourceEpoch) &&
++        this.seenEffects.size >= 1024
++      ) {
++        const oldest = this.seenEffects.keys().next()
++        if (!oldest.done) this.seenEffects.delete(oldest.value)
++      }
+       if (
+         !effect.expired &&
+         integer(effect.seq) > (this.seenEffects.get(sourceEpoch) ?? 0n)
+       )
+         await this.callbacks.effect(effect)
+       const latest = this.seenEffects.get(sourceEpoch) ?? 0n
++      this.seenEffects.delete(sourceEpoch)
+       this.seenEffects.set(
+         sourceEpoch,
+         integer(effect.seq) > latest ? integer(effect.seq) : latest
+--- a/frontend/lib/src/render-tree/SessionRenderTree.ts
++++ b/frontend/lib/src/render-tree/SessionRenderTree.ts
+@@ -123,7 +123,10 @@
+   private readonly keysByPath = new Map<string, string>()
+   private readonly children = new Map<string, Map<number, string>>()
+   private readonly childOrder = new Map<string, string[]>()
++  private readonly childIndex = new Map<string, Map<string, number>>()
+   private readonly decoded = new Map<string, Decoded>()
++  private readonly lazySources = new Map<string, string>()
++  private readonly nodeLazySource = new Map<string, string>()
+   private readonly rendered = new Map<string, AppNode>()
+   /** What stock code can read off a rendered node without rendering it:
+    * the element's type, the block's type, a transient's presence. */
+@@ -159,10 +162,13 @@
+     model: SessionState,
+     source: string
+   ): { key: string; generation: string } | undefined {
+-    for (const [key, decoded] of this.decoded) {
++    const key = this.lazySources.get(source)
++    if (key !== undefined) {
++      const decoded = this.decoded.get(key)
+       const node = model.nodes.get(key)
+       if (
+         node &&
++        decoded &&
+         decoded.element?.dataframe?.lazyData?.sourceId === source &&
+         decoded.generation === integer(node.generation).toString() &&
+         !decoded.failed
+@@ -180,7 +186,10 @@
+     this.keysByPath.clear()
+     this.children.clear()
+     this.childOrder.clear()
++    this.childIndex.clear()
+     this.decoded.clear()
++    this.lazySources.clear()
++    this.nodeLazySource.clear()
+     this.rendered.clear()
+     this.shapes.clear()
+     this.groupStarts.clear()
+@@ -238,13 +247,16 @@
+         children?.delete(leaf(previous))
+         if (!children?.size) this.children.delete(parent)
+         this.childOrder.delete(parent)
++        this.childIndex.delete(parent)
+         this.childOrder.delete(previous.join("/"))
++        this.childIndex.delete(previous.join("/"))
+         this.groupStarts.delete(previous.join("/"))
+         this.keysByPath.delete(previous.join("/"))
+         this.paths.delete(key)
+       }
+     }
+     for (const key of update.removed) {
++      this.syncLazySource(key)
+       this.decoded.delete(key)
+       this.rendered.delete(key)
+       this.shapes.delete(key)
+@@ -264,6 +276,7 @@
+         }
+         children.set(leaf(node.path), key)
+         this.childOrder.delete(parent)
++        this.childIndex.delete(parent)
+         reordered.add(parent)
+       }
+       rebuild.add(key)
+@@ -307,6 +320,10 @@
+           .toSorted(([a], [b]) => a - b)
+           .map(([, key]) => key)
+         this.childOrder.set(path, order)
++        this.childIndex.set(
++          path,
++          new Map(order.map((childKey, index) => [childKey, index]))
++        )
+       }
+       return order
+     }
+@@ -451,7 +468,8 @@
+         parent = block instanceof SessionBlockNode ? block : undefined
+       }
+       if (!parent) continue
+-      const index = childOrder(parentText).indexOf(key)
++      childOrder(parentText)
++      const index = this.childIndex.get(parentText)?.get(key) ?? -1
+       if (index < 0 || parent.children[index] === fresh) continue
+       parent.children[index] = fresh
+       const slot = parent.slots.at(index)
+@@ -544,6 +562,7 @@
+       if (decoded.pending?.size) return undefined
+       decoded.failed = false
+       decoded.element = decoded.base
++      this.syncLazySource(key, decoded)
+       return this.apply(model, {
+         changed: new Set([key]),
+         removed: new Set(),
+@@ -554,6 +573,7 @@
+     decoded.failed = false
+     if (node.content?.kind === BLOCK) decoded.block = Block.decode(bytes)
+     else decoded.element = Element.decode(bytes)
++    this.syncLazySource(key, decoded)
+     return this.apply(model, {
+       changed: new Set([key]),
+       removed: new Set(),
+@@ -578,6 +598,7 @@
+     const decoded = this.decode(key, node)
+     decoded.failed = true
+     decoded.element = makeElementWithInfoText(UNAVAILABLE)
++    this.syncLazySource(key, decoded)
+     return this.apply(model, {
+       changed: new Set([key]),
+       removed: new Set(),
+@@ -601,6 +622,7 @@
+       decoded.element = Element.decode(
+         effect.content?.data ?? new Uint8Array()
+       )
++    this.syncLazySource(key, decoded)
+     return this.apply(model, {
+       changed: new Set([key]),
+       removed: new Set(),
+@@ -609,6 +631,22 @@
+     })
+   }
+ 
++  private syncLazySource(key: string, decoded?: Decoded): void {
++    const previous = this.nodeLazySource.get(key)
++    if (previous !== undefined) {
++      this.nodeLazySource.delete(key)
++      if (this.lazySources.get(previous) === key)
++        this.lazySources.delete(previous)
++    }
++    const source = decoded?.failed
++      ? undefined
++      : decoded?.element?.dataframe?.lazyData?.sourceId
++    if (source) {
++      this.nodeLazySource.set(key, source)
++      this.lazySources.set(source, key)
++    }
++  }
++
+   private decode(key: string, node: SessionNode): Decoded {
+     const generation = integer(node.generation).toString()
+     let decoded = this.decoded.get(key)
+@@ -647,6 +685,7 @@
+         )
+       }
+       this.decoded.set(key, decoded)
++      this.syncLazySource(key, decoded)
+     }
+     if (
+       !samePath(decoded.metadata.deltaPath, node.path) ||

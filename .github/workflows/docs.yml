@@ -1,0 +1,54 @@
+# The documentation site of mkdocs.yml, built strictly on every push to main
+# and every pull request: a link to a page or an anchor that does not exist
+# fails it. The site is served at https://blitnoi.dev/docs/, which the
+# website (meedia-ai/blitnoi-website, on Render) builds from this
+# repository: a push to main has Render deploy the website again when the
+# repository secret RENDER_DEPLOY_HOOK holds the URL of its deploy hook
+# (Render > the service > Settings > Deploy Hook). Without it, the site is
+# only built.
+name: Docs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UV_FROZEN: "1"
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      # The docs group alone: the site needs no build of the package.
+      - run: uv run --isolated --only-group docs mkdocs build --strict
+
+  deploy:
+    name: Deploy the website
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Render's deploy hook
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "No RENDER_DEPLOY_HOOK secret: the website is not deployed again."
+            exit 0
+          fi
+          curl -fsS -X POST -o /dev/null "$HOOK"

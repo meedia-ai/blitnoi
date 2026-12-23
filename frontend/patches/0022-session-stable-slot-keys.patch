@@ -1,0 +1,236 @@
+--- a/frontend/lib/src/components/core/Block/SlotRenderer.test.tsx
++++ b/frontend/lib/src/components/core/Block/SlotRenderer.test.tsx
+@@ -4,13 +4,15 @@
+ import { Block as BlockProto } from "@streamlit/protobuf"
+ 
+ import { mockEndpoints } from "~lib/mocks/mocks"
++import type { ElementNode } from "~lib/render-tree/ElementNode"
+ import { SessionBlockNode } from "~lib/render-tree/SessionBlockNode"
+-import { FAKE_SCRIPT_HASH, text } from "~lib/render-tree/test-utils"
++import { FAKE_SCRIPT_HASH, text, textInput } from "~lib/render-tree/test-utils"
+ import { ScriptRunState } from "~lib/ScriptRunState"
+ import { renderWithContexts } from "~lib/test_util"
+ import { WidgetStateManager } from "~lib/WidgetStateManager"
+ 
+ import { ContainerContentsWrapper } from "./Block"
++import { slotKeys } from "./SlotRenderer"
+ 
+ describe("a session block's slots", () => {
+   it("re-renders a replaced position alone, keeping its siblings' DOM", () => {
+@@ -51,4 +53,97 @@
+     expect(screen.getByText("first")).toBe(first)
+     expect(screen.getByText("third")).toBe(third)
+   })
++
++  it("keeps a widget mounted when its block is rebuilt after it first arrived as a placeholder", async () => {
++    // An element whose large fields arrive apart is first a placeholder
++    // without an ID, then replaced in place; an insertion after it later
++    // rebuilds the block. The widget must keep its component: mounted
++    // again, it would show its previous element until the new one arrives.
++    const reactKeys = new Map<string, string>()
++    const widgetMgr = new WidgetStateManager({
++      sendRerunBackMsg: vi.fn(),
++      formsDataChanged: vi.fn(),
++    })
++    const wrapper = (node: SessionBlockNode): React.ReactElement => (
++      <ContainerContentsWrapper
++        node={node}
++        endpoints={mockEndpoints()}
++        widgetMgr={widgetMgr}
++        widgetsDisabled={false}
++        uploadClient={{} as never}
++        componentRegistry={{} as never}
++        height="auto"
++        isRoot={true}
++      />
++    )
++    const first = new SessionBlockNode(
++      FAKE_SCRIPT_HASH,
++      [text("Loading..."), text("after")],
++      ["1", "2"],
++      new BlockProto({ allowEmpty: true }),
++      undefined,
++      undefined,
++      new Set(),
++      reactKeys
++    )
++    const { rerender } = renderWithContexts(wrapper(first), {
++      scriptRunContext: { scriptRunState: ScriptRunState.NOT_RUNNING },
++    })
++    act(() => {
++      first.children[0] = textInput("Widget", "widget")
++      first.slots[0].notify()
++    })
++    const input = await screen.findByRole("textbox")
++    const rebuilt = new SessionBlockNode(
++      FAKE_SCRIPT_HASH,
++      [first.children[0], text("inserted"), text("after")],
++      ["1", "3", "2"],
++      new BlockProto({ allowEmpty: true }),
++      undefined,
++      undefined,
++      new Set(),
++      reactKeys
++    )
++    rerender(wrapper(rebuilt))
++    expect(await screen.findByText("inserted")).toBeVisible()
++    expect(screen.getByRole("textbox")).toBe(input)
++  })
++
++  it("keys a position by its element's ID, or by its node's key, once for the node's life", () => {
++    const reactKeys = new Map<string, string>()
++    const make = (children: ElementNode[], keys: string[]): SessionBlockNode =>
++      new SessionBlockNode(
++        FAKE_SCRIPT_HASH,
++        children,
++        keys,
++        new BlockProto({ allowEmpty: true }),
++        undefined,
++        undefined,
++        new Set(),
++        reactKeys
++      )
++    const widget = textInput("Widget", "widget")
++    expect(slotKeys(make([widget, text("x")], ["1", "2"]).slots)).toEqual([
++      "$$ID-widget-key",
++      "slot-2",
++    ])
++    // The placeholder of node 3 takes the node's key, and keeps it once
++    // its element, with an ID, has arrived.
++    expect(slotKeys(make([text("Loading...")], ["3"]).slots)).toEqual([
++      "slot-3",
++    ])
++    expect(slotKeys(make([textInput("Late", "late")], ["3"]).slots)).toEqual([
++      "slot-3",
++    ])
++    // Without the session's keys, a slot takes its current element's ID.
++    expect(
++      slotKeys(
++        new SessionBlockNode(
++          FAKE_SCRIPT_HASH,
++          [textInput("Late", "late")],
++          ["3"]
++        ).slots
++      )
++    ).toEqual(["$$ID-late-key"])
++  })
+ })
+--- a/frontend/lib/src/components/core/Block/SlotRenderer.tsx
++++ b/frontend/lib/src/components/core/Block/SlotRenderer.tsx
+@@ -73,14 +73,25 @@
+ 
+ /** The React key of each slot: the element's ID when it has one, as the
+  * visitor's, so that a widget keeps its component across a move; otherwise
+- * the position's node key. A duplicate ID falls back to the node key. */
++ * the position's node key. A duplicate ID falls back to the node key.
++ *
++ * A session node keeps the key it first took while it exists. An element
++ * whose large fields arrive apart is first a placeholder without an ID, then
++ * replaced in place: were its key computed again when its block is rebuilt,
++ * by an insertion after it, it would change to the ID, and React would mount
++ * the widget again, showing its previous element (a component's previous
++ * data) until the new one's fields arrive. The visitor's key inside the
++ * position still follows the element's ID. */
+ export function slotKeys(slots: readonly Slot[]): string[] {
+   const seen = new Set<string>()
+   return slots.map(slot => {
+-    const child = slot.get()
+-    let key =
+-      child instanceof ElementNode ? getElementId(child.element) : undefined
+-    if (!key || seen.has(key)) key = `slot-${slot.key || slot.index}`
++    let key = slot.key ? slot.reactKeys?.get(slot.key) : undefined
++    if (!key || seen.has(key)) {
++      const child = slot.get()
++      key = child instanceof ElementNode ? getElementId(child.element) : undefined
++      if (!key || seen.has(key)) key = `slot-${slot.key || slot.index}`
++      if (slot.key) slot.reactKeys?.set(slot.key, key)
++    }
+     seen.add(key)
+     return key
+   })
+--- a/frontend/lib/src/render-tree/SessionBlockNode.ts
++++ b/frontend/lib/src/render-tree/SessionBlockNode.ts
+@@ -15,7 +15,10 @@
+     /** The position's index among the block's children. */
+     readonly index: number,
+     /** The session node key at this position: a stable React key. */
+-    readonly key: string
++    readonly key: string,
++    /** The React key each session node took when first rendered, which it
++     * keeps while it exists (`slotKeys`); shared by the blocks of a page. */
++    readonly reactKeys?: Map<string, string>
+   ) {}
+ 
+   readonly subscribe = (listener: () => void): (() => void) => {
+@@ -65,7 +68,9 @@
+     fragmentId?: string,
+     /** The keys of the children that start a group: anchored to nodes, so
+      * that an insertion elsewhere moves no child to another group. */
+-    private readonly groupStarts: ReadonlySet<string> = new Set()
++    private readonly groupStarts: ReadonlySet<string> = new Set(),
++    /** The React key of each session node, kept across rebuilds. */
++    private readonly reactKeys?: Map<string, string>
+   ) {
+     super(activeScriptHash, children, deltaBlock, scriptRunId, fragmentId)
+   }
+@@ -73,7 +78,8 @@
+   /** One slot per child, in order; created when a renderer first asks. */
+   get slots(): Slot[] {
+     this.slotList ??= this.children.map(
+-      (_, index) => new Slot(this, index, this.childKeys[index] ?? "")
++      (_, index) =>
++        new Slot(this, index, this.childKeys[index] ?? "", this.reactKeys)
+     )
+     return this.slotList
+   }
+--- a/frontend/lib/src/render-tree/SessionRenderTree.ts
++++ b/frontend/lib/src/render-tree/SessionRenderTree.ts
+@@ -106,6 +106,9 @@
+    * removed elsewhere leaves the other groups, and their React keys, as
+    * they are; a group that grows past twice `SLOT_GROUP` is split. */
+   private readonly groupStarts = new Map<string, Set<string>>()
++  /** The React key of each node's position (`slotKeys`): kept while the
++   * node exists, across its blocks' rebuilds and snapshots. */
++  private readonly reactKeys = new Map<string, string>()
+   private root?: AppRoot
+   private rootLogo: Logo | null = null
+   /** The slots whose node was replaced since the last `publish`. */
+@@ -217,6 +220,7 @@
+       this.decoded.delete(key)
+       this.rendered.delete(key)
+       this.shapes.delete(key)
++      this.reactKeys.delete(key)
+     }
+     for (const key of update.changed) {
+       const node = model.nodes.get(key)
+@@ -331,7 +335,8 @@
+             decoded.block ?? Block.create({}),
+             node.runId,
+             node.fragmentId,
+-            groupStarts(path, keys)
++            groupStarts(path, keys),
++            this.reactKeys
+           )
+         } else {
+           anchor = new ElementNode(
+@@ -388,7 +393,8 @@
+           Block.create({ allowEmpty: true }),
+           this.runId,
+           undefined,
+-          groupStarts(path, keys)
++          groupStarts(path, keys),
++          this.reactKeys
+         )
+         rootsChanged = true
+       }
+@@ -468,6 +474,10 @@
+ 
+   snapshot(model: SessionState): AppRoot {
+     this.reset()
++    // The nodes the snapshot keeps keep their React keys: a resumed page
++    // mounts no widget again.
++    for (const key of this.reactKeys.keys())
++      if (!model.nodes.has(key)) this.reactKeys.delete(key)
+     return this.apply(model, {
+       changed: new Set(model.nodes.keys()),
+       removed: new Set(),

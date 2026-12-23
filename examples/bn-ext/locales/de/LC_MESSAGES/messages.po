@@ -1,0 +1,194 @@
+# German translations of the examples of st.ext.i18n.
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "Language"
+msgstr "Sprache"
+
+msgid "Locale: {locale}"
+msgstr "Gebietsschema: {locale}"
+
+msgid "Sales dashboard"
+msgstr "Verkaufsübersicht"
+
+msgid "Region"
+msgstr "Region"
+
+msgid "Orders"
+msgstr "Bestellungen"
+
+msgid "Revenue"
+msgstr "Umsatz"
+
+msgid "Orders by region"
+msgstr "Bestellungen nach Region"
+
+msgid "{n} order waits for shipping"
+msgid_plural "{n} orders wait for shipping"
+msgstr[0] "{n} Bestellung wartet auf den Versand"
+msgstr[1] "{n} Bestellungen warten auf den Versand"
+
+msgctxt "region"
+msgid "north"
+msgstr "Nord"
+
+msgctxt "region"
+msgid "south"
+msgstr "Süd"
+
+msgctxt "region"
+msgid "east"
+msgstr "Ost"
+
+msgctxt "region"
+msgid "west"
+msgstr "West"
+
+msgid "Formats"
+msgstr "Formate"
+
+msgid "Kind"
+msgstr "Art"
+
+msgid "Shown as"
+msgstr "Darstellung"
+
+msgid "Number"
+msgstr "Zahl"
+
+msgid "Percentage"
+msgstr "Prozentsatz"
+
+msgid "Amount"
+msgstr "Betrag"
+
+msgid "Date"
+msgstr "Datum"
+
+msgid "Time"
+msgstr "Uhrzeit"
+
+msgid "Date and time"
+msgstr "Datum und Uhrzeit"
+
+msgid "Numbers and dates formatted for the chosen language"
+msgstr "Zahlen und Daten im Format der gewählten Sprache"
+
+msgid "This paragraph follows the direction of the language."
+msgstr "Dieser Absatz folgt der Schreibrichtung der Sprache."
+
+msgid "Streamlit's own texts"
+msgstr "Die eigenen Texte von Streamlit"
+
+msgid "Fruit"
+msgstr "Obst"
+
+msgid "Apple"
+msgstr "Apfel"
+
+msgid "Pear"
+msgstr "Birne"
+
+msgid "Quantity"
+msgstr "Menge"
+
+msgid "Receipts"
+msgstr "Belege"
+
+msgctxt "blitnoi"
+msgid "Choose an option"
+msgstr "Wählen Sie eine Option"
+
+msgctxt "blitnoi"
+msgid "Submit"
+msgstr "Senden"
+
+msgctxt "blitnoi"
+msgid "In progress..."
+msgstr "In Bearbeitung..."
+
+msgctxt "blitnoi"
+msgid "Rerun"
+msgstr "Neu ausführen"
+
+msgctxt "blitnoi"
+msgid "Clear cache"
+msgstr "Cache leeren"
+
+msgctxt "blitnoi"
+msgid "Print"
+msgstr "Drucken"
+
+msgctxt "blitnoi"
+msgid "Record screen"
+msgstr "Bildschirm aufnehmen"
+
+msgctxt "blitnoi"
+msgid "Get help"
+msgstr "Hilfe erhalten"
+
+msgctxt "blitnoi"
+msgid "Report a bug"
+msgstr "Fehler melden"
+
+msgctxt "blitnoi"
+msgid "About"
+msgstr "Über"
+
+msgctxt "blitnoi"
+msgid "System"
+msgstr "System"
+
+msgctxt "blitnoi"
+msgid "Light"
+msgstr "Hell"
+
+msgctxt "blitnoi"
+msgid "Dark"
+msgstr "Dunkel"
+
+msgctxt "blitnoi"
+msgid "Running..."
+msgstr "Wird ausgeführt..."
+
+msgctxt "blitnoi"
+msgid "Stop"
+msgstr "Anhalten"
+
+msgctxt "blitnoi"
+msgid "Press Enter to apply"
+msgstr "Eingabetaste zum Übernehmen"
+
+msgctxt "blitnoi"
+msgid "Press Enter to submit form"
+msgstr "Eingabetaste zum Absenden"
+
+msgctxt "blitnoi"
+msgid "Drag and drop a file here"
+msgstr "Datei hierher ziehen"
+
+msgctxt "blitnoi"
+msgid "Drag and drop files here"
+msgstr "Dateien hierher ziehen"
+
+msgctxt "blitnoi"
+msgid "Upload"
+msgstr "Hochladen"
+
+msgctxt "blitnoi"
+msgid "{size} per file"
+msgstr "{size} pro Datei"
+
+msgctxt "blitnoi"
+msgid "No results"
+msgstr "Keine Ergebnisse"
+
+msgctxt "blitnoi"
+msgid "Fullscreen"
+msgstr "Vollbild"
+
+msgctxt "blitnoi"
+msgid "Close fullscreen"
+msgstr "Vollbild beenden"

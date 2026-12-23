@@ -1,0 +1,216 @@
+# The checks of docs/contributing.md, on every push to main and every pull
+# request: the Rust workspace, the lints of the Python package, the frontend
+# built from Streamlit's sources with its patches, the package's tests on
+# Linux, macOS and Windows with that frontend, and the tests that need a
+# browser and services.
+#
+# The versions come from the files that name them: the Rust toolchain from
+# rust-toolchain.toml, the oldest Rust from Cargo.toml's `rust-version`,
+# Node from frontend/SOURCE, the Python packages from uv.lock.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  UV_FROZEN: "1"
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  rust:
+    name: Rust
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      # Without a name, rustup installs the toolchain of rust-toolchain.toml,
+      # with its components and targets; then the oldest Rust, for --msrv.
+      - name: Toolchains
+        run: |
+          rustup toolchain install
+          rustup toolchain install --profile minimal \
+            "$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)"
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit,cargo-deny
+      # The extension's tests link the runner's libpython.
+      - run: PYO3_PYTHON="$(command -v python3)" scripts/check.sh --msrv
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: python-3.13
+      # The bench group too: pylint checks bench/; and Playwright's package,
+      # which bench/ and the browser tests import.
+      - run: uv sync --group bench --group browser
+      - run: uv run ruff format --check .
+      - run: uv run ruff check .
+      - run: uv run pylint python/blitnoi tests bench examples scripts
+      - run: uv run mypy
+      - run: uv run ty check
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - id: node
+        run: echo "version=$(sed -n 's/^NODE_VERSION=//p' frontend/SOURCE)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+      # The patches apply to Streamlit's sources; viewer.js is what its
+      # sources build.
+      - run: python scripts/build-session-frontend.py --check-patches
+      - run: python scripts/build-occ-viewer.py --check
+      # The frontend takes minutes to build: kept while its sources, patches
+      # and protocol stay the same.
+      - uses: actions/cache@v6
+        id: session-frontend
+        with:
+          path: frontend/build-session
+          key: session-frontend-${{ hashFiles('frontend/SOURCE', 'frontend/patches/**', 'crates/blitnoi-proto/proto/session/Session.proto', 'scripts/build-session-frontend.py') }}
+      - if: steps.session-frontend.outputs.cache-hit != 'true'
+        run: python scripts/build-session-frontend.py
+      # The test jobs serve it.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: session-frontend
+          path: frontend/build-session
+          retention-days: 1
+
+  tests:
+    name: Tests ${{ matrix.os.name }} ${{ matrix.python }}
+    needs: frontend
+    runs-on: ${{ matrix.os.runner }}
+    # A suite that hangs stops here, not at the six hours a job may take.
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - { name: Linux, runner: ubuntu-24.04 }
+        # 3.13 on Linux runs in the full job, with the browser and the
+        # services.
+        python: ["3.11", "3.12", "3.14", "3.15"]
+        include:
+          - { os: { name: macOS, runner: macos-15 }, python: "3.13" }
+          - { os: { name: Windows, runner: windows-2025 }, python: "3.13" }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: python-${{ matrix.python }}
+      # Builds the extension in release mode, as `uv sync` does locally.
+      - run: uv sync
+      - uses: actions/download-artifact@v8
+        with:
+          name: session-frontend
+          path: frontend/build-session
+      # The browser tests skip here: the full job runs them.
+      - run: uv run pytest -rs
+
+  free-threaded:
+    name: Tests Linux 3.15t (free-threaded)
+    needs: frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      # The released 3.15.0t, which the extension's API needs: not a
+      # pre-release an older uv may offer.
+      - uses: actions/setup-python@v6
+        id: python
+        with:
+          python-version: "3.15t"
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: python-3.15t
+      # Not `uv sync`, as scripts/make-venv315t.sh says: the dev group takes
+      # orjson, which refuses to build for free-threaded Python. The rest of
+      # it, at the locked versions.
+      - name: Install
+        run: |
+          uv venv --python "${{ steps.python.outputs.python-path }}" .venv
+          uv export --group dev --no-emit-project --no-emit-package orjson \
+            --no-hashes -o "$RUNNER_TEMP/requirements.txt"
+          uv pip install -r "$RUNNER_TEMP/requirements.txt"
+          uv pip install -e ".[testing,auth]"
+          .venv/bin/python -c "import sys; from blitnoi import _blitnoi; assert not sys._is_gil_enabled() and not _blitnoi.DEBUG_BUILD"
+      - uses: actions/download-artifact@v8
+        with:
+          name: session-frontend
+          path: frontend/build-session
+      - run: .venv/bin/python -m pytest -rs
+
+  full:
+    name: Tests Linux 3.13, browser and services
+    needs: frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - id: node
+        run: echo "version=$(sed -n 's/^NODE_VERSION=//p' frontend/SOURCE)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ steps.node.outputs.version }}
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: python-3.13
+      - run: uv sync --group browser
+      - run: uv run playwright install --with-deps chromium
+      - uses: actions/download-artifact@v8
+        with:
+          name: session-frontend
+          path: frontend/build-session
+      # The launcher of `blitnoi bundle`, for its tests.
+      - run: sudo apt-get install --no-install-recommends -y musl-tools && scripts/build-launcher.sh linux
+      # The tests of the Redis, S3 and LDAP stores run against these images,
+      # and skip when they are not on the machine. The S3 server's is the one
+      # tests/s3_server.py names.
+      - run: |
+          docker pull -q redis:7-alpine
+          docker pull -q "$(sed -n 's/^IMAGE = "\(.*\)"$/\1/p' tests/s3_server.py)"
+          docker pull -q osixia/openldap:1.5.0
+      - run: uv run pytest -rs

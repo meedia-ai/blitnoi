@@ -1,0 +1,18 @@
+{
+  // The Node runtimes the tests drive. They fake the browser's globals with
+  // plain objects and run a bundle against them: the fakes take whatever
+  // the code under test passes, so their parameters go untyped, and they
+  // index what they built.
+  "extends": "./tsconfig.assets.json",
+  "compilerOptions": {
+    "lib": ["es2023"],
+    "types": ["node"],
+    "noImplicitAny": false,
+    "noUncheckedIndexedAccess": false
+  },
+  "files": [
+    "../../tests/browser_media_runtime.mjs",
+    "../../tests/client_storage_runtime.mjs",
+    "../../tests/grid_runtime.mjs"
+  ]
+}

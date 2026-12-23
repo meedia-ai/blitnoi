@@ -1,0 +1,53 @@
+--- a/frontend/app/src/components/AppView/SkipToContentLink.tsx
++++ b/frontend/app/src/components/AppView/SkipToContentLink.tsx
+@@ -16,6 +16,8 @@
+ 
+ import type { MouseEvent, ReactElement } from "react"
+ 
++import { translate } from "@streamlit/connection"
++
+ import { StyledSkipToContentLink } from "./styled-components"
+ 
+ /** DOM id for the main landmark; used by the skip-to-content link. */
+@@ -42,7 +44,7 @@ function SkipToContentLink(): ReactElement {
+       data-testid="stSkipToContent"
+       onClick={handleClick}
+     >
+-      Skip to main content
++      {translate("Skip to main content")}
+     </StyledSkipToContentLink>
+   )
+ }
+--- a/frontend/lib/src/components/widgets/DateInput/RangeDateInput.tsx
++++ b/frontend/lib/src/components/widgets/DateInput/RangeDateInput.tsx
+@@ -1541,7 +1541,7 @@ function RangeDateInput({
+             ref={calendarButtonRef}
+             type="button"
+             onClick={handleCalendarButtonClick}
+-            aria-label="Choose date range"
++            aria-label={translate("Choose date range")}
+             aria-haspopup="dialog"
+             aria-expanded={isCalendarActive}
+             aria-controls={isCalendarActive ? popoverId : undefined}
+--- a/frontend/lib/src/components/widgets/DateInput/SingleDateInput.tsx
++++ b/frontend/lib/src/components/widgets/DateInput/SingleDateInput.tsx
+@@ -858,7 +858,7 @@ function SingleDateInput({
+             ref={calendarButtonRef}
+             type="button"
+             onClick={handleCalendarButtonClick}
+-            aria-label="Choose date"
++            aria-label={translate("Choose date")}
+             aria-haspopup="dialog"
+             aria-expanded={isCalendarActive}
+             aria-controls={isCalendarActive ? popoverId : undefined}
+--- a/frontend/lib/src/components/widgets/DateTimeInput/SingleDateTimeInput.tsx
++++ b/frontend/lib/src/components/widgets/DateTimeInput/SingleDateTimeInput.tsx
+@@ -1087,7 +1087,7 @@ function SingleDateTimeInput({
+             ref={calendarButtonRef}
+             type="button"
+             onClick={handleCalendarButtonClick}
+-            aria-label="Choose date and time"
++            aria-label={translate("Choose date and time")}
+             aria-haspopup="dialog"
+             aria-expanded={isCalendarActive}
+             aria-controls={isCalendarActive ? popoverId : undefined}

@@ -1,0 +1,59 @@
+--- a/frontend/app/src/SessionView.ts
++++ b/frontend/app/src/SessionView.ts
+@@ -270,6 +270,14 @@
+         LOG.warn("Session effect cancelled: its target was removed")
+         return
+       }
++      if (node.content?.payloads?.length) {
++        if (!(await this.effectContent(node.content))) return
++        const after = this.model.nodes.get(integer(node.key).toString())
++        if (!after || integer(after.generation) !== integer(node.generation)) {
++          LOG.warn("Session effect cancelled: its target was removed")
++          return
++        }
++      }
+       if (node.content?.kind === BLOCK) {
+         const block = Block.decode(node.content.data ?? new Uint8Array())
+         if (!block.form?.formId) throw new Error("invalid_form_effect")
+@@ -305,6 +313,41 @@
+     } else throw new Error("unsupported_effect")
+   }
+ 
++  /** Blitnoï extension: an effect whose content is larger than
++   * `inlineBytes` carries it by reference, as an external node does (S-26).
++   * The effect waits for it and applies whole; a content that cannot be
++   * fetched cancels the effect, as a removed target does, rather than the
++   * session. */
++  private async effectContent(
++    content: blitnoi.session.v1.Content.$Properties
++  ): Promise<boolean> {
++    const [reference, ...others] = content.payloads ?? []
++    if (
++      !reference ||
++      others.length ||
++      content.data?.length ||
++      reference.fieldPath?.length ||
++      reference.hash !== content.hash
++    )
++      throw new Error("invalid_effect")
++    const scope = this.callbacks.scope()
++    if (!scope) throw new Error("effect_cancelled")
++    let lease: PayloadLease | undefined
++    try {
++      lease = this.payloadStore().acquire(scope, reference, true)
++      content.data = await lease.bytes
++    } catch (error) {
++      if (this.closed) throw new Error("effect_cancelled", { cause: error })
++      LOG.warn("Session effect cancelled: its content is unavailable", error)
++      return false
++    } finally {
++      lease?.release()
++    }
++    if (this.closed) throw new Error("effect_cancelled")
++    content.payloads = []
++    return true
++  }
++
+   private async focus(selector: string, invalidOnly: boolean): Promise<void> {
+     const deadline = performance.now() + 3000
+     while (!this.closed) {

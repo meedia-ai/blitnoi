@@ -1,0 +1,61 @@
+# Rust
+/target/
+
+# The frontend scripts/build-session-frontend.py builds, its source tree, and
+# its copy in the package while scripts/build-wheel.py builds a wheel (below);
+# Streamlit's bundle, which checkouts from before 0.25 fetched
+/frontend/upstream/
+/frontend/build-session/
+/frontend/build/
+/python/blitnoi/_frontend/
+/python/blitnoi/_browser_assets/wheels/
+/python/blitnoi/_bundle_assets/
+
+# Benchmark results (bench/)
+/bench/results/
+# The apps of bench/corpus.toml, fetched by scripts/fetch-corpus.py
+/bench/corpus/
+
+# Streamlit's end-to-end apps, the popular apps, their copy and their
+# results (compat/)
+/compat/streamlit-e2e/
+/compat/corpus/
+/compat/work/
+/compat/results/
+
+# Internal notes, which are not published with the project
+/docs/misc/
+
+# The user store of blitnoi.auth.providers, which Blitnoï makes beside an
+# app's main script: password hashes, never to be committed
+.blitnoi/
+
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.pyd
+.venv/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.python315t/
+.venv*/
+.pyodide-xbuildenv*/
+.pyodide_build/
+
+/python/blitnoi/_frontend_session/
+
+# The 3D viewer's npm packages (scripts/build-occ-viewer.py), and the meshes
+# its test page loads when tried by hand
+/python/blitnoi/ext/_occ_viewer/src/node_modules/
+/python/blitnoi/ext/_occ_viewer/src/*.ocv
+site/
+
+# Editors and local agent settings
+.idea/
+.vscode/
+.claude/
+.codex/
+.agents/

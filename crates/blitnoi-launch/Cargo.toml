@@ -1,0 +1,51 @@
+[package]
+name = "blitnoi-launch"
+description = "The launcher of a Blitnoï bundle: starts the app's server, opens the app, and ends the server with it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "blitnoi-launch"
+path = "src/main.rs"
+
+[features]
+# A launcher that shows the app in a window of the system's web view
+# (FR-18), built apart, so that the one that opens the browser stays small.
+# WebView2 on Windows; not offered on Linux, where WebKitGTK would be a
+# library the launcher could not start without (Q6).
+window = ["dep:tao", "dep:wry"]
+
+[dependencies]
+flate2.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+tao = { version = "0.38", default-features = false, features = ["rwh_06"], optional = true }
+wry = { version = "0.58", default-features = false, optional = true }
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+# The temporary folders of tests, apart even within one process.
+uuid = { workspace = true, features = ["v4"] }
+
+[build-dependencies]
+embed-resource = "3"
+
+[lints]
+workspace = true
