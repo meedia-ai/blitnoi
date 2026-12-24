@@ -6,6 +6,7 @@
 # Blitnoï
 
 [![CI](https://github.com/meedia-ai/blitnoi/actions/workflows/ci.yml/badge.svg)](https://github.com/meedia-ai/blitnoi/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/blitnoi)](https://pypi.org/project/blitnoi/)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](https://github.com/meedia-ai/blitnoi/blob/main/LICENSE)
 [![Docs](https://img.shields.io/badge/docs-blitnoi.dev-blue)](https://blitnoi.dev/docs/)
 
