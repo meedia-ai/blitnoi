@@ -4,24 +4,24 @@ requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'win32'",
-    "python_full_version == '3.14.*' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'emscripten'",
-    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.14.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
-    "python_full_version == '3.12.*' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.12.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'win32'",
-    "python_full_version < '3.11.5' and sys_platform == 'win32'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'emscripten'",
-    "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version < '3.11.5' and sys_platform == 'win32'",
+    "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
     "python_full_version < '3.11.5' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 
@@ -245,10 +245,10 @@ version = "18.1.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'win32'",
-    "python_full_version < '3.11.5' and sys_platform == 'win32'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'emscripten'",
-    "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version < '3.11.5' and sys_platform == 'win32'",
+    "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
     "python_full_version < '3.11.5' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/d8/d0/879cbd987c085e3c0d45e1bb2e30445f8f5d9265603e3580c71c28687002/av-18.1.1.tar.gz", hash = "sha256:2e364c39521e10a1599c3cffad3f1039999fe727f56bd8545746beb311a060a2", size = 4641914, upload-time = "2026-11-21T05:07:51.534Z" }
@@ -280,18 +280,18 @@ source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'win32'",
-    "python_full_version == '3.14.*' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'emscripten'",
-    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.14.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
-    "python_full_version == '3.12.*' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.12.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/63/8f/2fde0455ca6da60fbb9a6f0e0d6b90f969ebd017207ffe83f4b5991513aa/av-19.1.0.tar.gz", hash = "sha256:ad3b5d28670c1fe1ea8d4754f723ed9a05748fc882ff1af41455c9c76e6262b8", size = 4253410, upload-time = "2026-12-12T07:07:55.14Z" }
@@ -1074,10 +1074,10 @@ version = "1.3.3"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'win32'",
-    "python_full_version < '3.11.5' and sys_platform == 'win32'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'emscripten'",
-    "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version < '3.11.5' and sys_platform == 'win32'",
+    "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
     "python_full_version < '3.11.5' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
@@ -1165,18 +1165,18 @@ source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'win32'",
-    "python_full_version == '3.14.*' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'emscripten'",
-    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.14.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
-    "python_full_version == '3.12.*' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.12.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
@@ -1579,70 +1579,70 @@ wheels = [
 
 [[package]]
 name = "geventhttpclient"
-version = "2.6.3"
+version = "2.7.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "brotli" },
     { name = "certifi" },
     { name = "gevent" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/00/3a/4650561ceffc7b3226c7c1f3065b038065ede3ee194ccaca85c5f07628c6/geventhttpclient-2.6.3.tar.gz", hash = "sha256:261f10aa55fde83eab4c181a20fa3c01764d8049d4010967d2593ed6b1b074b6", size = 228157, upload-time = "2026-12-20T08:20:03.593Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f8/f5/b351cf91e145b0945464da08faedb567b75dd1b1f358776ddcfcf27799f8/geventhttpclient-2.7.1.tar.gz", hash = "sha256:6bdaf64662ec32fe687e4c427214b9bb2d705858e9aa148559c1044650983844", size = 315403, upload-time = "2026-12-26T23:44:05.548Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/77/bf/3cd3a92f963daee6fc2f301026b277c143172376fd84e7b2904d4541d08b/geventhttpclient-2.6.3-cp311-cp311-macosx_10_9_universal2.whl", hash = "sha256:17f5aa36af9cf16f015fab714c79a89d9bd2df170a55eef531d0f83a628e4b88", size = 111097, upload-time = "2026-12-20T08:19:06.692Z" },
-    { url = "https://files.pythonhosted.org/packages/08/bd/4c78d16ad4141aef612fcafd729d5f8763a9720126bff172b74405fd8746/geventhttpclient-2.6.3-cp311-cp311-macosx_10_9_x86_64.whl", hash = "sha256:4c90b5cfcb753b3d3c4110070125f8ff34c3317c198cddfa23b3d2d308a64a91", size = 85865, upload-time = "2026-12-20T08:19:08.295Z" },
-    { url = "https://files.pythonhosted.org/packages/d9/63/d6c1b2679d54d58831d9c7611cd2902f9f52a3223e65c61e679990ba8110/geventhttpclient-2.6.3-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:14d58ecbd91d909c87585259054e5b10c3db6186636d5aba2829ff41efdf384e", size = 88003, upload-time = "2026-12-20T08:19:09.171Z" },
-    { url = "https://files.pythonhosted.org/packages/c3/9b/53a2f844e55662db0e82dd2e75cffae34f1fc565f058e76074b6d2fce7fd/geventhttpclient-2.6.3-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:3038823ad6ffede22efaac3a7cd1fce82d9894cbb079ec99e18da7e72f2bb98a", size = 163385, upload-time = "2026-12-20T08:19:10.08Z" },
-    { url = "https://files.pythonhosted.org/packages/29/30/409159bfb5d04ccdc830029a14c409274b7d062fe2df0b3103aef8442598/geventhttpclient-2.6.3-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:6beefac1f12bb517e119fbc184446b3dc032b9568995b7c57d5e0910dcb1e560", size = 165914, upload-time = "2026-12-20T08:19:11.105Z" },
-    { url = "https://files.pythonhosted.org/packages/3a/92/163505cf71a1989c9e0f58addfd24555cafbfd528e2ab99927c2a63a838a/geventhttpclient-2.6.3-cp311-cp311-manylinux2014_ppc64le.manylinux_2_17_ppc64le.manylinux_2_28_ppc64le.whl", hash = "sha256:74abf90844f18365ae59b9eb6c24d5a5cf53af5d58a40e943c3d466898f2e235", size = 172014, upload-time = "2026-12-20T08:19:12.338Z" },
-    { url = "https://files.pythonhosted.org/packages/91/6f/e3f8cb018bd9d6d3ecca5633a32e989d66bf23b1dffe3578640ad532aa50/geventhttpclient-2.6.3-cp311-cp311-musllinux_1_2_aarch64.whl", hash = "sha256:39812b880115b20da2a8780b33bca1dbc7c6da55e54470ee0643c747aefb4bcd", size = 162563, upload-time = "2026-12-20T08:19:13.449Z" },
-    { url = "https://files.pythonhosted.org/packages/fc/c3/e0b09dea99c49c749b547da128f075bdddb266b9da0f3aa0b5c790f97659/geventhttpclient-2.6.3-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:d385305624c6dd2a2c845b3e1cdcbea2027bf99b5f56cf835efeb11f1ee3cc43", size = 159049, upload-time = "2026-12-20T08:19:14.438Z" },
-    { url = "https://files.pythonhosted.org/packages/34/c3/5d6d6001d005429b3f95bfbcbbbae143d487ba1edd8ec72c226546feec34/geventhttpclient-2.6.3-cp311-cp311-win32.whl", hash = "sha256:d85f4149d6314fb5d01cdfa792e5b2f3b9747f243cac9f23046ea3d2eddaeaad", size = 84948, upload-time = "2026-12-20T08:19:15.407Z" },
-    { url = "https://files.pythonhosted.org/packages/d6/6f/dce89bc5e7905a5e110e31ad5716b72a68a9f82a9cbf1ea02ab4094598fc/geventhttpclient-2.6.3-cp311-cp311-win_amd64.whl", hash = "sha256:d64b5002e23fe69746bd6019da60a51ce02d029ef8d76dae78841e7db0c3945d", size = 84932, upload-time = "2026-12-20T08:19:16.465Z" },
-    { url = "https://files.pythonhosted.org/packages/f8/b2/81dd785c17320c309a56a47a8b562b3c7d1b4ded12e0a3f21e39b09a0ef8/geventhttpclient-2.6.3-cp311-cp311-win_arm64.whl", hash = "sha256:0dc02de15ea821d8d15a6cdeee5218427494c8de09bb3b2eb6fdece01230edb9", size = 84636, upload-time = "2026-12-20T08:19:17.9Z" },
-    { url = "https://files.pythonhosted.org/packages/45/1f/5ae3ef6e6867e6e0338e9a4f8f01ebc99a13d5ff84163b502a4a3a1bc762/geventhttpclient-2.6.3-cp312-cp312-macosx_10_13_universal2.whl", hash = "sha256:fd5fddc25970a0d376d21e6a449a07c1d4f9fcccb6cf5540db5de144eac38b40", size = 111161, upload-time = "2026-12-20T08:19:19.062Z" },
-    { url = "https://files.pythonhosted.org/packages/6a/2d/e45ceaf6f29c085aa860e89df35baf2b9e7062af637d2874cb66be18be88/geventhttpclient-2.6.3-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:6e4bae1cecc17c02decd47469f6cd26275ee0cf39c341971e19e466db34723fd", size = 85879, upload-time = "2026-12-20T08:19:20.241Z" },
-    { url = "https://files.pythonhosted.org/packages/9f/da/7b5c14296e92a407ff404b7b2e294937b992620b5cfa6b1c638797721439/geventhttpclient-2.6.3-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:5ab8dff03dc91375fe60b8bc211c1bf093279202d54cd53e5b4c193e35d5de15", size = 88048, upload-time = "2026-12-20T08:19:21.141Z" },
-    { url = "https://files.pythonhosted.org/packages/d6/d7/0e16dee83f4ff5ee52ec300cefce5b579c75a4c5786328a44b60970dea77/geventhttpclient-2.6.3-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:0ddc969c0a41237b3d270208de3dd44b6d3b704be17a22dcc533e86ff18d4f5a", size = 164079, upload-time = "2026-12-20T08:19:22.007Z" },
-    { url = "https://files.pythonhosted.org/packages/4f/0e/94ddde587caeae48aa4a74d83118aa20ee848ce0a109fe95a8dbd11fd1cc/geventhttpclient-2.6.3-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:9fa1ae0c7ec7262cb957fdf9a563b53082056ac98ab8d26ba089d95a7a709119", size = 166637, upload-time = "2026-12-20T08:19:22.939Z" },
-    { url = "https://files.pythonhosted.org/packages/4f/99/2e70b2ce68d03b22df7e84203dc3c92834ab1a055c29aa35833d611cd43e/geventhttpclient-2.6.3-cp312-cp312-manylinux2014_ppc64le.manylinux_2_17_ppc64le.manylinux_2_28_ppc64le.whl", hash = "sha256:b37304b09d26d34737169ce7cfe2230f5b2e7aeff4d84ed93da67a22e83d044e", size = 172767, upload-time = "2026-12-20T08:19:23.953Z" },
-    { url = "https://files.pythonhosted.org/packages/9a/3a/f99d2e8ebabfedf865966eb36ca52a7fbd0ba6a8a2f1b04c1d3c08c5e60e/geventhttpclient-2.6.3-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:37a24eb004be33a0215b7dc6ec68ff182a6000b4356efb249fe58f113b0f8427", size = 163203, upload-time = "2026-12-20T08:19:24.964Z" },
-    { url = "https://files.pythonhosted.org/packages/b2/c0/b82c72bc6b5cecc73f6ca6a77b0806017a4a1a4c3aa757781a51e8ad7bb4/geventhttpclient-2.6.3-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:d8498015759c0c1ff5b8ba5967e3b8023a8926a4070db567440c84992d0bea54", size = 159732, upload-time = "2026-12-20T08:19:25.89Z" },
-    { url = "https://files.pythonhosted.org/packages/c0/4b/cb8197a43897db4367a95fb0925b62699a3836b00e8261e85e51254d9c0d/geventhttpclient-2.6.3-cp312-cp312-win32.whl", hash = "sha256:aabe079f739f3fa5071cc16acf01b41f940ce07b559a9c2d55854018a50ee7cf", size = 85018, upload-time = "2026-12-20T08:19:26.922Z" },
-    { url = "https://files.pythonhosted.org/packages/1f/8f/7b7b5a736c975e1dd0f1f21eae0ab8fbbc370b0883d82fb51a419ddb8769/geventhttpclient-2.6.3-cp312-cp312-win_amd64.whl", hash = "sha256:b67dd14545cfe5b7146908b9072d4f849434c0432267dc861ca6d7a0aabe494d", size = 84943, upload-time = "2026-12-20T08:19:27.864Z" },
-    { url = "https://files.pythonhosted.org/packages/9c/c9/77706f60058e59fc872017ad9cb564a29e5844d8f9eb79257874cf6fad02/geventhttpclient-2.6.3-cp312-cp312-win_arm64.whl", hash = "sha256:82b1eff2ceb381b8ebd19378f03bb3f5fce6ef4b1831c083bf30aee1350b3223", size = 84666, upload-time = "2026-12-20T08:19:28.778Z" },
-    { url = "https://files.pythonhosted.org/packages/6e/cb/ba88969680dda20413daceee2ca1bae8f54ac0e7dac90d84df0bde7db1d0/geventhttpclient-2.6.3-cp313-cp313-macosx_10_13_universal2.whl", hash = "sha256:567cb5378df4166b44164f614f4da7859b16a3b6a4cde4a3b723d1b81616cbc6", size = 111157, upload-time = "2026-12-20T08:19:29.8Z" },
-    { url = "https://files.pythonhosted.org/packages/2b/1b/48df735b51192572495ab7cd0bd44562a736fb5847bb988cef61eb57254d/geventhttpclient-2.6.3-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:b166056e06da05fcf392ad41fa556aa996482889f59c34475ee4fc00f3306736", size = 85884, upload-time = "2026-12-20T08:19:31.103Z" },
-    { url = "https://files.pythonhosted.org/packages/d4/22/94d2c98aec5cdfde33d7a3acd10b215a1295cf360c94be747567f44673a8/geventhttpclient-2.6.3-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:48bcc70973fe6e8ff03eb958cc4ab7b0f905c22c707c1a83651c2828ac36deea", size = 88050, upload-time = "2026-12-20T08:19:31.983Z" },
-    { url = "https://files.pythonhosted.org/packages/08/c2/3b26d543eafcc3828965ecc2dcd828137b5566f69c8cd6e5a481c19c18e9/geventhttpclient-2.6.3-cp313-cp313-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:c3502bdac6073a1dde6ff0e3bfbb83d62ed325078cb2c2ac52542f77cdc3ebc3", size = 164097, upload-time = "2026-12-20T08:19:33.14Z" },
-    { url = "https://files.pythonhosted.org/packages/e5/24/a10b24e184cc3a6301f19c058fbcd91c7307e02038aa040a86cfad011d4e/geventhttpclient-2.6.3-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:b0b7301043b89b0dd8290ccab2886c598ceadf0118a91d474195ed0896e9b055", size = 166719, upload-time = "2026-12-20T08:19:34.171Z" },
-    { url = "https://files.pythonhosted.org/packages/91/ce/602d24fd7d3581ae54a8c6ab84371b94f05dee5c89483228f77a79f0149b/geventhttpclient-2.6.3-cp313-cp313-manylinux2014_ppc64le.manylinux_2_17_ppc64le.manylinux_2_28_ppc64le.whl", hash = "sha256:44d190bc63909df513e184b9372aacb6c88bc376ec3cf2e47cdc94ba3a8130af", size = 172762, upload-time = "2026-12-20T08:19:35.453Z" },
-    { url = "https://files.pythonhosted.org/packages/97/31/0b76aec75b92d2eb58c77b9e4724af608e00d767a6d599c098874b4434a5/geventhttpclient-2.6.3-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:879889cb1a1783228dd5035bc26ccbb29604764d9cef00a2989fd2bc68db3c5c", size = 163186, upload-time = "2026-12-20T08:19:36.527Z" },
-    { url = "https://files.pythonhosted.org/packages/a5/96/e4182effebfbeda33445be081750e2e9440c6af5422d62cad65d9dcf3b5a/geventhttpclient-2.6.3-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:589bc392fcfada5cf43b0b41af515b05faaf90e624ce2661b355aa274a21df82", size = 159681, upload-time = "2026-12-20T08:19:37.576Z" },
-    { url = "https://files.pythonhosted.org/packages/a6/64/202b99b55518481d80f8fdea60318ad55b76039f8ba55114568bf5574e3f/geventhttpclient-2.6.3-cp313-cp313-win32.whl", hash = "sha256:9a6b70d520b3803b9ab7ea14dbc007aab033b9c150c78a4a4f3fbce38365e605", size = 85016, upload-time = "2026-12-20T08:19:38.544Z" },
-    { url = "https://files.pythonhosted.org/packages/4f/81/b1f0c0ce2a055190d7be6700f597878969785e7beaa7f010833c05a326a4/geventhttpclient-2.6.3-cp313-cp313-win_amd64.whl", hash = "sha256:1f75fad57b3ccb6921dc7ec1ebadcbac00a495f57160a6047802e7dc84815747", size = 84937, upload-time = "2026-12-20T08:19:39.358Z" },
-    { url = "https://files.pythonhosted.org/packages/f3/27/393cc456dc4cd2fb13be209df8e34c8092c34c6b6be707b0fd5f08235c85/geventhttpclient-2.6.3-cp313-cp313-win_arm64.whl", hash = "sha256:8890e92e1e93f8eff30f8ec1d4e9c757b13e1ab769d9a21e484047adabd0c8c1", size = 84669, upload-time = "2026-12-20T08:19:40.244Z" },
-    { url = "https://files.pythonhosted.org/packages/9f/4e/4ae1f0aece13bb86a79c6b3aaf9a1fa80c9c2642f85aa0cc3fefbc3a4606/geventhttpclient-2.6.3-cp314-cp314-macosx_10_15_universal2.whl", hash = "sha256:d06ee5b34ba7599c26b5b4effe1f373f9af11817ee4cafdbec71d437138ecc92", size = 111330, upload-time = "2026-12-20T08:19:41.37Z" },
-    { url = "https://files.pythonhosted.org/packages/6d/dd/2266ccea831bd6b853a47e3d7e7d7965f6b849967aba6131ed0040e5e99e/geventhttpclient-2.6.3-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:c2d8d136ed5c684ad70e49786c1ed738885c7b9b305623bc409b0cf9cc897d8e", size = 85979, upload-time = "2026-12-20T08:19:42.629Z" },
-    { url = "https://files.pythonhosted.org/packages/83/52/04dccbd04a24ab79a1d51fbbfe912cecfb803d583bd2fc84e8a1e580c84c/geventhttpclient-2.6.3-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:0e260aadb64611e2b08961898da61bc1281ff8cc76b2ef4f4b46fe0b01ecb8c3", size = 88042, upload-time = "2026-12-20T08:19:43.861Z" },
-    { url = "https://files.pythonhosted.org/packages/3e/99/a0b8a9139dfd23bc7ba599a17fbd2cf2fa011768a71ee642adb991cf9067/geventhttpclient-2.6.3-cp314-cp314-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:72ccee0721b5bd2a220f9330e4b9f66c14b84b70274c49c9d8e4a110189f5471", size = 164088, upload-time = "2026-12-20T08:19:44.768Z" },
-    { url = "https://files.pythonhosted.org/packages/b8/26/f9df8104905fb3d914a48963035093b92f8a18407c89e6b39413c880c078/geventhttpclient-2.6.3-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:94a4e1a89bef9b1c9914ab91a51ffc753a9849010551f779b3d095837707a2d3", size = 166793, upload-time = "2026-12-20T08:19:46.161Z" },
-    { url = "https://files.pythonhosted.org/packages/29/c6/2e9e144abc013cd794d3bf91d993bfc21a90b94d9c1da63047a96e4535f8/geventhttpclient-2.6.3-cp314-cp314-manylinux2014_ppc64le.manylinux_2_17_ppc64le.manylinux_2_28_ppc64le.whl", hash = "sha256:0943ac4e450cf8398035d0fc55cfb28ff17caff9c00be622857867a5cf0756fa", size = 172839, upload-time = "2026-12-20T08:19:47.403Z" },
-    { url = "https://files.pythonhosted.org/packages/1a/d3/9888a2e7f06f19eee5b7929a89bd12dbb90cd8a7676333bc3703f342a28d/geventhttpclient-2.6.3-cp314-cp314-musllinux_1_2_aarch64.whl", hash = "sha256:63d3dddff41276f4e1b379d29ef8552ac8b33151d1d8264a9c7fcc091c3fa306", size = 163325, upload-time = "2026-12-20T08:19:48.519Z" },
-    { url = "https://files.pythonhosted.org/packages/a3/a6/4431225fd359651137511c65363805c1dd00e6df13636870d72bf49cd34c/geventhttpclient-2.6.3-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:ec450f86fbc2d614978c087e3a371ebccf2bd626e7b1f1ae552690e7d89d330d", size = 159628, upload-time = "2026-12-20T08:19:49.539Z" },
-    { url = "https://files.pythonhosted.org/packages/f2/76/131de35ce8f2692471edbb1dad31983ae67a7b17fa7dfb005c2d8f5a4b39/geventhttpclient-2.6.3-cp314-cp314-win32.whl", hash = "sha256:633b5e912315c2c1de39fcb24fbe99d6457fb811c886403c7ab3640036aa3cdc", size = 85671, upload-time = "2026-12-20T08:19:50.534Z" },
-    { url = "https://files.pythonhosted.org/packages/f5/f4/83d41a46c30d33fa0f32804e5b0f96680eee7009df4d6b5b908257ea61b6/geventhttpclient-2.6.3-cp314-cp314-win_amd64.whl", hash = "sha256:4e6306c540700ed31e26688a4c4f942cbcc7d42a2c4449423b798d4ce9f7cf27", size = 85793, upload-time = "2026-12-20T08:19:51.437Z" },
-    { url = "https://files.pythonhosted.org/packages/05/16/d5d64da0f895ea8764d5fa3881c82725c75f0e41c0e1b9f67144be27da2c/geventhttpclient-2.6.3-cp314-cp314-win_arm64.whl", hash = "sha256:8fe057cccc7b117169a3d12ebacd9317beb8cb2e413047b1319f85ea581e4dad", size = 85628, upload-time = "2026-12-20T08:19:52.348Z" },
-    { url = "https://files.pythonhosted.org/packages/dc/c6/45b8306a4b7c037242d580b3ae4e76eb4bab280fe44043ca0f3628605966/geventhttpclient-2.6.3-cp315-cp315-macosx_10_15_universal2.whl", hash = "sha256:e4b952e12fcc90519f45af688a3f450236c6f81e8f64ef4eed82f9629055f198", size = 111452, upload-time = "2026-12-20T08:19:53.212Z" },
-    { url = "https://files.pythonhosted.org/packages/48/13/0116ba1e27f51adbc5ae481646b038e91c21107e8c6910db6216ad14e555/geventhttpclient-2.6.3-cp315-cp315-macosx_10_15_x86_64.whl", hash = "sha256:d6fc1aa86bd5a514762f59b9df5c518016ef2bfd3122e0f683b1431f1b660470", size = 85984, upload-time = "2026-12-20T08:19:54.066Z" },
-    { url = "https://files.pythonhosted.org/packages/f5/f6/fe52e54cb6afdd491e0d670ce1c6c45f759deff6b8e29abc73324a137dc6/geventhttpclient-2.6.3-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:d0de0b66d5e9994c686f242a0b906e8bb21a11677de4ebd52c46284a6603a556", size = 88173, upload-time = "2026-12-20T08:19:55.014Z" },
-    { url = "https://files.pythonhosted.org/packages/4e/be/00a698813cfe5f30bd4fa972483bdbc468a957a2f1ce77c3602768c257b6/geventhttpclient-2.6.3-cp315-cp315-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:70418ced9b80d81e84b8ad2973c9698d60a86f3a353933c572b4553c0dcbf49f", size = 164693, upload-time = "2026-12-20T08:19:55.906Z" },
-    { url = "https://files.pythonhosted.org/packages/cc/25/a170a109ff2fa5b6fb02cec30ac7737b4e8557fe1f8ebd73ce2907894862/geventhttpclient-2.6.3-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:bd5f4f472dccf4cb0e76e3bde30040f9ad7dfae839090a9718048d3a5d9f569b", size = 167712, upload-time = "2026-12-20T08:19:56.829Z" },
-    { url = "https://files.pythonhosted.org/packages/38/cb/178a8a7bb94085fec2e879bcc214c337a62ce42f7524add4298a5a55c522/geventhttpclient-2.6.3-cp315-cp315-manylinux2014_ppc64le.manylinux_2_17_ppc64le.manylinux_2_28_ppc64le.whl", hash = "sha256:c15ff6735c2d0d52bbc81e2e94aa7815523c1d65db2f0957d8d677e9332b121f", size = 173039, upload-time = "2026-12-20T08:19:57.85Z" },
-    { url = "https://files.pythonhosted.org/packages/80/d6/18cde35dfc7e637e9b980c9a1f7ed27d700fc5e709678e84d24e638b427f/geventhttpclient-2.6.3-cp315-cp315-musllinux_1_2_aarch64.whl", hash = "sha256:5e5b26303ed9fac6ee1a6cf67a02387311b087c7e7255dd182c685ea503f8448", size = 164268, upload-time = "2026-12-20T08:19:58.808Z" },
-    { url = "https://files.pythonhosted.org/packages/8b/a4/91077b7aa805ce7cf085ab909aa3c14632a5b30f4003bbb8256b0954b9bb/geventhttpclient-2.6.3-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:6ae26272be266627213e285a2f6489c5d165cd8b1e6bb456d7a677bcae7d68f3", size = 160222, upload-time = "2026-12-20T08:19:59.838Z" },
-    { url = "https://files.pythonhosted.org/packages/dc/7b/b41b3e49269470082794828689bb08f87da6935b4073792a83e659677cdb/geventhttpclient-2.6.3-cp315-cp315-win32.whl", hash = "sha256:56fb3b27c26dd63fb329217511c3c5fc528d55c67f4dd94a1ad28d86d1dc6222", size = 85675, upload-time = "2026-12-20T08:20:00.81Z" },
-    { url = "https://files.pythonhosted.org/packages/51/8f/ebeb33d0e51adbccd9fc23d5e11e00fe2377d9ace051f0af0df7d6f56454/geventhttpclient-2.6.3-cp315-cp315-win_amd64.whl", hash = "sha256:cab23bffc7ca3aa0048784a80d99107bf149e9f2100b9eb3248d8a415b8ad87e", size = 85801, upload-time = "2026-12-20T08:20:01.723Z" },
-    { url = "https://files.pythonhosted.org/packages/48/4d/f14eff9bed2709bb29d904536be3e06a03176d353f40bbe47c82187d813f/geventhttpclient-2.6.3-cp315-cp315-win_arm64.whl", hash = "sha256:07ad1140e3dda1f1560feb18a97d10bfec96d560c1932087415418c0814b5c2e", size = 85632, upload-time = "2026-12-20T08:20:02.627Z" },
+    { url = "https://files.pythonhosted.org/packages/c7/28/77f7c9e1f38a01e03731555a854760ee06b79800acc66c25160f3d2136ed/geventhttpclient-2.7.1-cp311-cp311-macosx_10_9_universal2.whl", hash = "sha256:3aebef8726b3cf38c33e69f712d21a4b1a1c0aac095cd963d5ef7afd90b2bc5e", size = 152150, upload-time = "2026-12-26T23:43:12.337Z" },
+    { url = "https://files.pythonhosted.org/packages/c7/f0/30e7c8de610a20d4daa520dc46a4e09d75db7dff9f8c28de29c85a0b8315/geventhttpclient-2.7.1-cp311-cp311-macosx_10_9_x86_64.whl", hash = "sha256:5cb54bbc30d4298df3cc6493aa269691d5a7c88e96ed77f3a6e657e913d5af1b", size = 126884, upload-time = "2026-12-26T23:43:13.829Z" },
+    { url = "https://files.pythonhosted.org/packages/1d/fd/dc69e99e20f054c828de8df6d219d27aada308260752277b3d0c3f423714/geventhttpclient-2.7.1-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:9e97a335c0aa69f55394721177884a3253b7f35218d367cdfabae1f51f954fd4", size = 128764, upload-time = "2026-12-26T23:43:14.733Z" },
+    { url = "https://files.pythonhosted.org/packages/6e/21/a60d92c3404ef6d3f576242ffe12455bbb26af99c4d2e2b70608638ff06d/geventhttpclient-2.7.1-cp311-cp311-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:bad7d214cd1773baf80c1317971927e282e1875e420e8bdb498df273e4073d4a", size = 204840, upload-time = "2026-12-26T23:43:15.811Z" },
+    { url = "https://files.pythonhosted.org/packages/10/2d/035b674da930b6e16d19883dbc7885e2215a2c3d540de7ae97e4cb7ccbce/geventhttpclient-2.7.1-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:9e8845dd6a69fa1fc4b34713f50dc832ae8ee39cb49aafbdf357ffae9f37ecb0", size = 207088, upload-time = "2026-12-26T23:43:16.749Z" },
+    { url = "https://files.pythonhosted.org/packages/cf/41/a0e3ecaae4d2aa7058a0e62c5fb96e03bb98dab73e969e921429cad4f35d/geventhttpclient-2.7.1-cp311-cp311-manylinux2014_ppc64le.manylinux_2_17_ppc64le.manylinux_2_28_ppc64le.whl", hash = "sha256:0d6aa37d78f472eb0e0e1ea36274fd22037ce1eaa95b25c26f4272afd00bf5fb", size = 213638, upload-time = "2026-12-26T23:43:17.747Z" },
+    { url = "https://files.pythonhosted.org/packages/a8/b9/ec9caab93367d4e45190ff1ab1e124c54bbc857a86bd54ff0e666cdd6199/geventhttpclient-2.7.1-cp311-cp311-musllinux_1_2_aarch64.whl", hash = "sha256:b5e373bece150341b7fddf8a8fb38cd034598539905b7c8a4f9d665017856b2b", size = 203743, upload-time = "2026-12-26T23:43:18.819Z" },
+    { url = "https://files.pythonhosted.org/packages/f3/e4/1e9a2a598974176ef6d497630475e11f6f2313a7fe0244b414747a78b92e/geventhttpclient-2.7.1-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:973211884bb079492a9a45cea52ee7e56824388b7679e77cc1ec43182ab899b7", size = 200504, upload-time = "2026-12-26T23:43:19.791Z" },
+    { url = "https://files.pythonhosted.org/packages/f5/b3/3554fe08cea387850aae30a43c36fa013b95b81fbda34c86ddf087f68033/geventhttpclient-2.7.1-cp311-cp311-win32.whl", hash = "sha256:a8c9b6cadf5f7d85d57428d701ba76dd59f0b1b26ea325075a4bc070487d0a6b", size = 125938, upload-time = "2026-12-26T23:43:20.752Z" },
+    { url = "https://files.pythonhosted.org/packages/b9/c2/768369ff0533ebc87ebcac1dd85ef388bc720f716729258bbd212b07bd5e/geventhttpclient-2.7.1-cp311-cp311-win_amd64.whl", hash = "sha256:ef6f125d318e640fe49f960a3fa9ac4d51f119ccfe98804cd2f0a752a220cba0", size = 125886, upload-time = "2026-12-26T23:43:21.649Z" },
+    { url = "https://files.pythonhosted.org/packages/e9/43/e93088afbd1d0617c6f6a1c65af7f699e9404efd8d278ec3e7bb1053447f/geventhttpclient-2.7.1-cp311-cp311-win_arm64.whl", hash = "sha256:fc01a72806913b84b6ae237a3c202ca322292ac078619ddfc0a1264b95bd0bd3", size = 125650, upload-time = "2026-12-26T23:43:22.759Z" },
+    { url = "https://files.pythonhosted.org/packages/05/73/cdd72a7a09290e7ca9b4a57771432875f50eb49224c5e9290d21fd446067/geventhttpclient-2.7.1-cp312-cp312-macosx_10_13_universal2.whl", hash = "sha256:7c32994323afd1bfe95f9816ea229779dc204b3e65450c741a9d3ff0036e8dff", size = 152263, upload-time = "2026-12-26T23:43:23.873Z" },
+    { url = "https://files.pythonhosted.org/packages/6a/42/6f5ab031989942572bbbc6c5a81c8a25dc69b3bcf5daef3b70b0adc42586/geventhttpclient-2.7.1-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:683f4f9ff65bc97d2ab69711982d7d6de6fdbda776e0427d5659256ab64270ab", size = 126947, upload-time = "2026-12-26T23:43:24.727Z" },
+    { url = "https://files.pythonhosted.org/packages/cd/e8/c9ba9bd76e9d75e45f4b9158c54d1e4ea22874550805552f03d884b949f8/geventhttpclient-2.7.1-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:e0af4080dd9ec7d5b1fffdcc8408b1bbc9f26500f328af3b462a115ef3404a40", size = 128840, upload-time = "2026-12-26T23:43:25.825Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/8b/285d702270551ffab5b88e3d9da84c25c118fcacb2f3f3421d042ef2cd47/geventhttpclient-2.7.1-cp312-cp312-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:48611e5ce898fc68c8c2c143a7bc08eb401232bff5af8fbe64b7a9d548393607", size = 205609, upload-time = "2026-12-26T23:43:26.891Z" },
+    { url = "https://files.pythonhosted.org/packages/b3/ca/1b311d272df3bc64e8ab7454dedce510902f2fd9ccf0b1d43963ce04e398/geventhttpclient-2.7.1-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:e95f212b46d2538969b43ae76c03e9e774a6c9234fffc4a04466958b2b8d560a", size = 207854, upload-time = "2026-12-26T23:43:27.861Z" },
+    { url = "https://files.pythonhosted.org/packages/7a/a2/6c63e8568547c4b16bf01c00de8519405ca2af839cfe3ea1c5440855047e/geventhttpclient-2.7.1-cp312-cp312-manylinux2014_ppc64le.manylinux_2_17_ppc64le.manylinux_2_28_ppc64le.whl", hash = "sha256:a4c4ff594f50622737fb05fe89612b2bdd6eb083f7d76639d90180ac3b54bac5", size = 214346, upload-time = "2026-12-26T23:43:28.971Z" },
+    { url = "https://files.pythonhosted.org/packages/27/8a/c6875f7b147406f2c5a816a2f3e0f6cb5301b43fc0ad054f3466925e9b12/geventhttpclient-2.7.1-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:1f51b74e7d0189658734d27cc159bc66eddbd26397575ce831c93f46388f329c", size = 204347, upload-time = "2026-12-26T23:43:29.935Z" },
+    { url = "https://files.pythonhosted.org/packages/7c/a1/e0a10023b2059931a5c9895538c7df8662ada2b31ffb5bcd2b1834ad8aaf/geventhttpclient-2.7.1-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:05ca452896396db972b6d1fb4627856feabb1bc3ecb5c951c2329739b5fbb4a8", size = 201261, upload-time = "2026-12-26T23:43:30.894Z" },
+    { url = "https://files.pythonhosted.org/packages/a3/03/2faa0e4902aaa82235e0913a320cee605b649becfb10680ac21eb4a49bea/geventhttpclient-2.7.1-cp312-cp312-win32.whl", hash = "sha256:1c6731c676b14c8f91d4238522020ce3b82db302e7de16b5430bc28c8abf5d9f", size = 126017, upload-time = "2026-12-26T23:43:31.764Z" },
+    { url = "https://files.pythonhosted.org/packages/66/1b/953a0d6ffd6d646a653d72e426ec99ad7f7b9a94336ac5e1d92ef7a96e00/geventhttpclient-2.7.1-cp312-cp312-win_amd64.whl", hash = "sha256:fc46942944eb85744a1a280f068a93e2de434edf684d18d98cde2bcafc43db92", size = 125902, upload-time = "2026-12-26T23:43:32.565Z" },
+    { url = "https://files.pythonhosted.org/packages/93/fc/c3109825fc185bf37249104642f753e5cdd945306cf1f2ee449453c0c6c9/geventhttpclient-2.7.1-cp312-cp312-win_arm64.whl", hash = "sha256:ae14ffbec3795d42ef29908ae92c33d14644aff0fbd675d0a5327d10535d4cb2", size = 125681, upload-time = "2026-12-26T23:43:33.396Z" },
+    { url = "https://files.pythonhosted.org/packages/fe/94/1fa7c1be06bbd2340d528bbe168ad45bfb16c2705aed6a2c3bbecd652a9e/geventhttpclient-2.7.1-cp313-cp313-macosx_10_13_universal2.whl", hash = "sha256:5a26fa42039a31f6b9c2c7db8ea96dc4019787c51e40c8ae41e6631d7a0600a7", size = 152249, upload-time = "2026-12-26T23:43:34.548Z" },
+    { url = "https://files.pythonhosted.org/packages/46/49/3053ab406912cf882842991b4dfd6101a6b65f6c1d7875d24932bdeec67d/geventhttpclient-2.7.1-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:a04789a975c61140f7217d77dc67e79d72bc2525b7b548cb02dd2d54ad44ab99", size = 126939, upload-time = "2026-12-26T23:43:35.375Z" },
+    { url = "https://files.pythonhosted.org/packages/dc/08/527d534b23a640f25862099a195da9d5472d14335082607ac213f2cffcf7/geventhttpclient-2.7.1-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:f870b8af208e69d5b844cd5257ad63b17221543d1d04dee85f7d7aeb78038852", size = 128832, upload-time = "2026-12-26T23:43:36.288Z" },
+    { url = "https://files.pythonhosted.org/packages/89/5e/de9eb6f7a2647bec76f480a82d99e2b475b27c037e49f5eac989b6ae3c74/geventhttpclient-2.7.1-cp313-cp313-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:3b583238e52dc1d6076203baaf97cb20dfb408728397d60c03cd42b920e4f5e1", size = 205651, upload-time = "2026-12-26T23:43:37.212Z" },
+    { url = "https://files.pythonhosted.org/packages/23/54/d9f557ca942b0b1c14292fa2a26089a02c09ecc9e7923f807f2df8c0c336/geventhttpclient-2.7.1-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:845b38c0e6925e77ca4d1fa44e46c2bea4613cc730fb72c029d3a525a57f5676", size = 207921, upload-time = "2026-12-26T23:43:38.176Z" },
+    { url = "https://files.pythonhosted.org/packages/87/24/aa0d87424b492a640e937fda9a7f4800732348c3c877e71c6e774ad8979a/geventhttpclient-2.7.1-cp313-cp313-manylinux2014_ppc64le.manylinux_2_17_ppc64le.manylinux_2_28_ppc64le.whl", hash = "sha256:9812b33abd887b89a563cd34f3e11dbd2f433c59a2f1658ddb6084e0d7e8c806", size = 214360, upload-time = "2026-12-26T23:43:39.108Z" },
+    { url = "https://files.pythonhosted.org/packages/85/80/bb2e990d251979166c00f56fc329cc30173a155fc99647f212e5ddeff249/geventhttpclient-2.7.1-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:207bf39507946afc35ed9f2afe48cb3952d3ff9ef5aab324bd8d47f0bb5e1705", size = 204376, upload-time = "2026-12-26T23:43:40.137Z" },
+    { url = "https://files.pythonhosted.org/packages/33/be/365120301eb09f49b839490c71f3ad7df783b251172974706a02b1327351/geventhttpclient-2.7.1-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:43cfea8ea7a4c6d5855bbd0145926f15be56233c5b590420b7e08177dd7b530f", size = 201252, upload-time = "2026-12-26T23:43:40.988Z" },
+    { url = "https://files.pythonhosted.org/packages/e2/0d/0a48a2fd21148b195c9400efc7c51a899a956a361d62f744165fe499473f/geventhttpclient-2.7.1-cp313-cp313-win32.whl", hash = "sha256:9ca353030f98481c86462262700635e8e0c191dfe45fcc4e34e30796ae4db418", size = 126012, upload-time = "2026-12-26T23:43:41.877Z" },
+    { url = "https://files.pythonhosted.org/packages/48/68/b7865d89c72f5de53398cd92569524a5e434cf61329617f532aa00ee43b3/geventhttpclient-2.7.1-cp313-cp313-win_amd64.whl", hash = "sha256:bda8ab026e4706cfe99eae1a4411a24156ec3e2e2164d05ed8b0c1be8f34a897", size = 125889, upload-time = "2026-12-26T23:43:42.781Z" },
+    { url = "https://files.pythonhosted.org/packages/cf/94/ff57d46cc392c0924ebc19a4e2b5ff8e8c4a1b312f273cb1b256143c21d9/geventhttpclient-2.7.1-cp313-cp313-win_arm64.whl", hash = "sha256:e81b892e8e6572f317c114be96d44f0dfcc017aa95917540d32266fc65701667", size = 125682, upload-time = "2026-12-26T23:43:43.71Z" },
+    { url = "https://files.pythonhosted.org/packages/4a/f4/656d928810c019ecd24e8720ec7a766cfd55d66156f45c9b2ed526aff8ee/geventhttpclient-2.7.1-cp314-cp314-macosx_10_15_universal2.whl", hash = "sha256:54861cdcd244e9f23e3f851f1364a4526a9bbd0417bf5037c3ef7e8c52244f6a", size = 152397, upload-time = "2026-12-26T23:43:44.591Z" },
+    { url = "https://files.pythonhosted.org/packages/aa/e8/567d68cf4cd2bc52ef17e8be2be50ddae84e128d8b2b69c47cf8c967e66a/geventhttpclient-2.7.1-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:09dab359adba348734873385a5da38d812709d7cb70fcf5941e359165b233152", size = 127009, upload-time = "2026-12-26T23:43:45.516Z" },
+    { url = "https://files.pythonhosted.org/packages/6c/f7/db2c61be77ac57f98d609bb80e36ad858945454260e039576b361f20e1dd/geventhttpclient-2.7.1-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:28f824e0ff24f1511cc8587a15fbd72d0358f55b5417e3ea38f88728b5341f01", size = 128828, upload-time = "2026-12-26T23:43:46.385Z" },
+    { url = "https://files.pythonhosted.org/packages/26/fb/5b552fe5bd49200ca371a8073b79ed2185b3dc1c0424334da8ac8f7863de/geventhttpclient-2.7.1-cp314-cp314-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:994e11f48095e68860aba788abe196fcbc0235c54efd8e573125b0e131592aea", size = 205667, upload-time = "2026-12-26T23:43:47.306Z" },
+    { url = "https://files.pythonhosted.org/packages/65/53/e847150896e2cb80d2dc91ab81bbd8f35d6806fc06813d67c0a1ca020d3f/geventhttpclient-2.7.1-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:4ebefffce556b7833ea02a1f380e3de16774deaea1ac9e5639bd5078d7f63994", size = 207978, upload-time = "2026-12-26T23:43:48.37Z" },
+    { url = "https://files.pythonhosted.org/packages/c9/f6/d7ad2996207f294beae3d7dd4677cd4832e1ac9b663891cb45996f1900a4/geventhttpclient-2.7.1-cp314-cp314-manylinux2014_ppc64le.manylinux_2_17_ppc64le.manylinux_2_28_ppc64le.whl", hash = "sha256:e580c41dfdc8ea38aa57254507dd8bb81a062e105a0fdaada2c08552454229fa", size = 214451, upload-time = "2026-12-26T23:43:49.237Z" },
+    { url = "https://files.pythonhosted.org/packages/f0/4c/f26245135de7939a6c20f85460bed733c09d26acd147413a15a999e10716/geventhttpclient-2.7.1-cp314-cp314-musllinux_1_2_aarch64.whl", hash = "sha256:707b9b1b56ce10f84ef7e38e7882ebe09c6a0302bfb1f5d3d6b065d6f9f5ff3c", size = 204469, upload-time = "2026-12-26T23:43:50.122Z" },
+    { url = "https://files.pythonhosted.org/packages/8d/cd/b9124066430ac2042c03f3c0ada6bc7c0ddc5c84598ff0014e5935a64107/geventhttpclient-2.7.1-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:c63b3d04eae47a5f74b422df16ecbe061bfda3451e7de5cf6452ddf8a31dbf7b", size = 201270, upload-time = "2026-12-26T23:43:51.114Z" },
+    { url = "https://files.pythonhosted.org/packages/84/3b/925219fe7b52ddccbbf4756eda23650b87e9893050b0f2ce132ef20a1700/geventhttpclient-2.7.1-cp314-cp314-win32.whl", hash = "sha256:84107b991de2c8a4e7354bb9010708c389cbd46edeb99da563577076955f7d9c", size = 126830, upload-time = "2026-12-26T23:43:52.076Z" },
+    { url = "https://files.pythonhosted.org/packages/44/cd/7bdc91b9641291042347a57a240b0c012af9af82397b70cc9ccac5db5d23/geventhttpclient-2.7.1-cp314-cp314-win_amd64.whl", hash = "sha256:5a30f3a289b3fe231f8fceffcabfba86fbbae2d2df3f7aba82c074835edc6148", size = 126841, upload-time = "2026-12-26T23:43:52.95Z" },
+    { url = "https://files.pythonhosted.org/packages/f2/8a/66d5fa92fe1c0590d9f62d41599e240eb0f25babee8ca6b14d45fdfcad8c/geventhttpclient-2.7.1-cp314-cp314-win_arm64.whl", hash = "sha256:e3286679fdd3d96070a23f084332430827c4bc86b0e10d47de453da909eb80ba", size = 126768, upload-time = "2026-12-26T23:43:53.999Z" },
+    { url = "https://files.pythonhosted.org/packages/b9/f8/620e893daef47bbe0c606d30252e84992a724b9bfb37ff46d19a8713b0d3/geventhttpclient-2.7.1-cp315-cp315-macosx_10_15_universal2.whl", hash = "sha256:c74e61d50f6bbd5a3017fafb233bb5551502a4c6aedd4879daa0c23b71d556b4", size = 152539, upload-time = "2026-12-26T23:43:54.935Z" },
+    { url = "https://files.pythonhosted.org/packages/94/b9/2039eea46a97283a209a8ee3932ced93bff4d49f79409ffb962328d273a3/geventhttpclient-2.7.1-cp315-cp315-macosx_10_15_x86_64.whl", hash = "sha256:7f020de3fe46d940aa53d9e1cddfe82c8dcc4c1e17f33beb824d71ac706d0e90", size = 127016, upload-time = "2026-12-26T23:43:56.013Z" },
+    { url = "https://files.pythonhosted.org/packages/77/4e/20e36d1a974d7c08185defd6e4e59fb2232d16b3db396156d8b8fee0fccf/geventhttpclient-2.7.1-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:002f471a665ce87347d2e070116164495edf82f078e7ebbd21bab4569a397d95", size = 128962, upload-time = "2026-12-26T23:43:56.832Z" },
+    { url = "https://files.pythonhosted.org/packages/67/a2/0ba48bda29c76b3dd9df688859ba5035426866538cdb6fcc05da660026c0/geventhttpclient-2.7.1-cp315-cp315-manylinux1_x86_64.manylinux_2_28_x86_64.manylinux_2_5_x86_64.whl", hash = "sha256:fcbc029d4beddd2eca8909f497140031064ed061b049cb865ab95a6901dfa041", size = 206168, upload-time = "2026-12-26T23:43:57.677Z" },
+    { url = "https://files.pythonhosted.org/packages/79/c7/cff3f5af92225e7f04296895cdda33f4a8535465baf56d19c81a0224ec4a/geventhttpclient-2.7.1-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:db86831d3d0b5b2548d64009222a86d84763f092d1b0927c3cd0228448de53df", size = 209030, upload-time = "2026-12-26T23:43:58.623Z" },
+    { url = "https://files.pythonhosted.org/packages/00/78/56eb0334266f6c4490e3f5d47086a23e294f6ae67fa0316e2245048a2e60/geventhttpclient-2.7.1-cp315-cp315-manylinux2014_ppc64le.manylinux_2_17_ppc64le.manylinux_2_28_ppc64le.whl", hash = "sha256:d2d0399c5bef02cb818347e8ecd300ba8af2098e40573dbebe43e2129864dd57", size = 214649, upload-time = "2026-12-26T23:43:59.606Z" },
+    { url = "https://files.pythonhosted.org/packages/b6/a9/b5eb772df85b4cd339487a59f4e861b2bffa44b9721c22c56096fdab0e9e/geventhttpclient-2.7.1-cp315-cp315-musllinux_1_2_aarch64.whl", hash = "sha256:1d1f9a79de4721735e45719ebd6b3c2c74ab35d8c53d03c5f212e222d8a36b3a", size = 205577, upload-time = "2026-12-26T23:44:00.475Z" },
+    { url = "https://files.pythonhosted.org/packages/29/87/1946452b62a95534538bd46459b953b741b3546d078f6b12e46aceb6172e/geventhttpclient-2.7.1-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:9f53ac3b5585b28377ef99013d789cd21ab5978d8af8d92e9d6942107a3fd78c", size = 201776, upload-time = "2026-12-26T23:44:01.578Z" },
+    { url = "https://files.pythonhosted.org/packages/91/45/5027a0fca2b8c9665fbd5ce6031ecff35fccdf9c457301822b827ca38b79/geventhttpclient-2.7.1-cp315-cp315-win32.whl", hash = "sha256:13da1da61a86b6276323785fa5add2ac3053d249e137bc5e040db9c4a9730022", size = 126831, upload-time = "2026-12-26T23:44:02.719Z" },
+    { url = "https://files.pythonhosted.org/packages/92/a9/8e94911597959b9b66f7e856b680e6099d4a6c8ab2440a1d998ae642c2ad/geventhttpclient-2.7.1-cp315-cp315-win_amd64.whl", hash = "sha256:d5ecbc18ea3b285c3842664cd906a5dea2998b69477a9cceddccbf93ba3a8c36", size = 126840, upload-time = "2026-12-26T23:44:03.801Z" },
+    { url = "https://files.pythonhosted.org/packages/c2/88/3c1295a94019d8196f3c37ea37e8e96c7a5a850d0ba34a86edf74d499be0/geventhttpclient-2.7.1-cp315-cp315-win_arm64.whl", hash = "sha256:2219691a199b50c624a0ccfe41a94b301d65207da01e477770a5cd266e2700ec", size = 126776, upload-time = "2026-12-26T23:44:04.666Z" },
 ]
 
 [[package]]
@@ -2218,7 +2218,7 @@ wheels = [
 
 [[package]]
 name = "locust"
-version = "2.48.0"
+version = "2.49.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "certifi" },
@@ -2240,9 +2240,9 @@ dependencies = [
     { name = "urllib3" },
     { name = "werkzeug" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/93/af/f17cd418481f03a617a3291d0d0b8648fb6598fa90fa0b79439495e963e5/locust-2.48.0.tar.gz", hash = "sha256:04e97a9c691834c5203c12e9f3c6e91a1b64cd073809b7f238eace3bdd317ce2", size = 1482181, upload-time = "2026-12-02T11:07:29.007Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3b/2c/76393dbef8f01fe19c39f5f8b0c9505a76f46b81cf79510dfb2d5797a5c0/locust-2.49.0.tar.gz", hash = "sha256:5dc0d86902126346663a917798c54534b732700cc1b075a3b17f03bfd2ee1f9a", size = 1485590, upload-time = "2026-12-29T11:48:05.628Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/05/17/eb6716bff9c7a527978b5607b25ded7b4d746c454bfa36b8bff95a859075/locust-2.48.0-py3-none-any.whl", hash = "sha256:b845b08e87d98100e3f7603836848b92c117938560297c1f46874ec6207d91e6", size = 1502008, upload-time = "2026-12-02T11:07:26.903Z" },
+    { url = "https://files.pythonhosted.org/packages/2d/e9/7a720e8d9e07806c0b641280fbc3850d16a0ee8a4fdecdded14d6c6ac13d/locust-2.49.0-py3-none-any.whl", hash = "sha256:8b8fda01a6332e7d720d2e3e97ba392ec43c6a5ffbc021603cc100439e067748", size = 1506464, upload-time = "2026-12-29T11:48:03.447Z" },
 ]
 
 [[package]]
@@ -2466,23 +2466,23 @@ wheels = [
 
 [[package]]
 name = "maturin"
-version = "1.17.0"
+version = "1.17.3"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/dc/fa/f7a63339dad04bee8035a0bdbb9bbf51a5f133ddc8cbcb281ff85b98a24a/maturin-1.17.0.tar.gz", hash = "sha256:6e87a58a05273777d737c76bf2a49af8fb7cfb9520b86f65cefc1791aea01279", size = 533515, upload-time = "2026-12-22T11:11:50.36Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/98/53/4427f05786a3c7bc83b7bad8ee4ddad0895cd10eb048908673b61318cd24/maturin-1.17.3.tar.gz", hash = "sha256:0c3eb43b2bdabbb9b2038730b7c0a6ceb1f476c396a9321aa96efa5e41067669", size = 534576, upload-time = "2026-12-29T00:04:22.084Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/04/ed/eae55995d5a47f0970d2e4a6c01aeeec159b33d3fc5349b1c89eed6875f4/maturin-1.17.0-py3-none-linux_armv6l.whl", hash = "sha256:ba61e006e828597002a48fb08b9af64cc5414ff582171aacd0d2d2ab5803eb29", size = 10807751, upload-time = "2026-12-22T11:11:09.846Z" },
-    { url = "https://files.pythonhosted.org/packages/53/d0/3ba8b895399b828bfc990853d86a94301c5bf2e1d03f4cb79c7cfa05b3d0/maturin-1.17.0-py3-none-macosx_10_12_universal2.macosx_10_12_x86_64.macosx_11_0_arm64.whl", hash = "sha256:8101679a7f16c5e465f0e12d8016d075248c9677a1f7d385fb8d1ee582d819b2", size = 21357305, upload-time = "2026-12-22T11:11:15.512Z" },
-    { url = "https://files.pythonhosted.org/packages/50/d6/1bcdab0e2726957ad0500b13875fa347802ce1491d9b5b2cebefc0d85257/maturin-1.17.0-py3-none-macosx_10_12_x86_64.whl", hash = "sha256:ab0cc52cbb2c900e54e4ce8659a06db4121ebc4a9ffa63bff2e1d734885c7d8e", size = 11042599, upload-time = "2026-12-22T11:11:18.947Z" },
-    { url = "https://files.pythonhosted.org/packages/84/fb/7ec3fc5ac415bfccf60d15433ead01f1079808a1b26fc8847455863f4b24/maturin-1.17.0-py3-none-manylinux2010_i686.manylinux_2_12_i686.musllinux_1_1_i686.whl", hash = "sha256:04c24099ccdd407a0b297862f4e33be19f94d4d4bce49b3f0b1c5b6f375df57f", size = 10972979, upload-time = "2026-12-22T11:11:21.625Z" },
-    { url = "https://files.pythonhosted.org/packages/ae/83/053f3eece3143fa1cea89f237570664875fc57f6d5627f5810bce95856f3/maturin-1.17.0-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.musllinux_1_1_x86_64.whl", hash = "sha256:cb2693312e57dd97d291f8c6bad9527959ae887aeb121432367be487d45c0f07", size = 11519271, upload-time = "2026-12-22T11:11:25.01Z" },
-    { url = "https://files.pythonhosted.org/packages/5d/98/649751ffbda7119e2d756d0a0cffe192372d438395e48de28972f6044e27/maturin-1.17.0-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.musllinux_1_1_aarch64.whl", hash = "sha256:54b649f4dcbf0f4b2ba25bf675ab526eb63a68fc89c787581efea3dfb1f0d19e", size = 10921259, upload-time = "2026-12-22T11:11:27.856Z" },
-    { url = "https://files.pythonhosted.org/packages/c0/75/69cdff835e9a6bf5c751f64bf575aaac1f590ab361c9aaea3e47f72c531d/maturin-1.17.0-py3-none-manylinux2014_armv7l.manylinux_2_17_armv7l.musllinux_1_1_armv7l.whl", hash = "sha256:b84f9fb5a77a31498495974597c80dea4149861b68bfd265aa075c59555479ec", size = 10659595, upload-time = "2026-12-22T11:11:30.678Z" },
-    { url = "https://files.pythonhosted.org/packages/db/0c/9e5510de483d0dccd85954daa179904c75e6d73defc2a4dff29d715708fb/maturin-1.17.0-py3-none-manylinux2014_ppc64le.manylinux_2_17_ppc64le.musllinux_1_1_ppc64le.whl", hash = "sha256:dcc536c60e4c1fe640a4ba0059e73254e582bc8248daae5695ecaa7c3066b84c", size = 17084140, upload-time = "2026-12-22T11:11:34.18Z" },
-    { url = "https://files.pythonhosted.org/packages/2f/d3/e11798e68d9b90dc957e1a92618f45191ac202523d61cb17898264002552/maturin-1.17.0-py3-none-manylinux2014_s390x.manylinux_2_17_s390x.whl", hash = "sha256:41be0ca5e84d354795c1906414754df078b0a1f38098d5ec477458e20615a084", size = 12041042, upload-time = "2026-12-22T11:11:37.345Z" },
-    { url = "https://files.pythonhosted.org/packages/fb/ad/e8c9224b339981ac07353b6beedd4dc0e5a87f6fd794d4e94b70f76fe3a9/maturin-1.17.0-py3-none-manylinux_2_31_riscv64.musllinux_1_1_riscv64.whl", hash = "sha256:fb047be59162017baf23dae2134abb5b956968b3c56bb0898ddb16d140b3568f", size = 10978340, upload-time = "2026-12-22T11:11:39.97Z" },
-    { url = "https://files.pythonhosted.org/packages/04/9f/f1ea52480191ad7f928104882e7f132504a85e4d7119c402285499200c24/maturin-1.17.0-py3-none-win32.whl", hash = "sha256:9629e80483deb295226e878ce20e657a293f014fa4e4e2128784ba731fda2263", size = 9558302, upload-time = "2026-12-22T11:11:42.954Z" },
-    { url = "https://files.pythonhosted.org/packages/fd/e6/06e16a074d1077a86cc7b2b3b2e716104e92c54c4cdb3e5300a5cb887bb9/maturin-1.17.0-py3-none-win_amd64.whl", hash = "sha256:3754a0494425e8e7e028c7b6d218dcbc4f2b6f0a2e43591753dcf00736fc794c", size = 11042155, upload-time = "2026-12-22T11:11:45.645Z" },
-    { url = "https://files.pythonhosted.org/packages/91/6d/9a4bb3c5d7da184b5f9e928f81a682174d7624b7a787a459587858b5e028/maturin-1.17.0-py3-none-win_arm64.whl", hash = "sha256:ece3b46703e5885b350026e65da3f8a54198294d4a0905b29d1ba9a1c45b58c0", size = 9150326, upload-time = "2026-12-22T11:11:48.19Z" },
+    { url = "https://files.pythonhosted.org/packages/52/90/e1ac15c1f6225ad5704bce0e5b11de197a5c193e7dc1ce4ec8ced60cd3bb/maturin-1.17.3-py3-none-linux_armv6l.whl", hash = "sha256:5da1b02868205c6617058cecd6def62aa78acae85ae36eb60f74f67efe783713", size = 10517897, upload-time = "2026-12-29T00:03:48.514Z" },
+    { url = "https://files.pythonhosted.org/packages/8e/89/01b2d0e62a0b279f3afeaf8cff903d9dfdbf222b77003448762d56f91709/maturin-1.17.3-py3-none-macosx_10_12_universal2.macosx_10_12_x86_64.macosx_11_0_arm64.whl", hash = "sha256:acda77fb73c018e01a65961abce7eb27e7efb79c289818d278733608bccd4d54", size = 20804294, upload-time = "2026-12-29T00:03:52.206Z" },
+    { url = "https://files.pythonhosted.org/packages/5c/d5/23e9a6c6c2d56155c64f86ae00d0aab3444bf3b299060a33fc08918c886b/maturin-1.17.3-py3-none-macosx_10_12_x86_64.whl", hash = "sha256:1f851ee515e5693d437eabda3708b2e735ad483072eafbbeb6827511d6639721", size = 10757680, upload-time = "2026-12-29T00:03:55.077Z" },
+    { url = "https://files.pythonhosted.org/packages/75/8d/57a3f85954fd0fb4fd567961716874a25d0881ddc5eef3390a2a02a1e9c6/maturin-1.17.3-py3-none-manylinux2010_i686.manylinux_2_12_i686.musllinux_1_1_i686.whl", hash = "sha256:95b603954972e299388bd90f0256dd6223e68f26f931cf5649402caab1c13124", size = 10687326, upload-time = "2026-12-29T00:03:57.855Z" },
+    { url = "https://files.pythonhosted.org/packages/dd/7f/108d9e0315119c8fb771d96ed4c883007ef539c26cb8348c8e4771c20ee2/maturin-1.17.3-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.musllinux_1_1_x86_64.whl", hash = "sha256:9b00f3605010486727a61e13927c01ea67f2028a1af50c6f72624c4726a4104f", size = 11220637, upload-time = "2026-12-29T00:04:00.049Z" },
+    { url = "https://files.pythonhosted.org/packages/55/92/a8105f00d37c9074e5b3c3fe436455e00bd6b68be421aa95d16fc8ae8d33/maturin-1.17.3-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.musllinux_1_1_aarch64.whl", hash = "sha256:77abe6afdccaa75f23c47c5927b85ab8fdbf9e29148c22110f56533e4e86e8df", size = 10643888, upload-time = "2026-12-29T00:04:02.523Z" },
+    { url = "https://files.pythonhosted.org/packages/72/da/96bd45fba76bc2be32ee62eb066a045e8da4bfa163fc64cef815f497b020/maturin-1.17.3-py3-none-manylinux2014_armv7l.manylinux_2_17_armv7l.musllinux_1_1_armv7l.whl", hash = "sha256:26251f284aecdc9c5d414c07e3244798d9c8c7122b9c0d5edbeb96d203dc4cf6", size = 10380778, upload-time = "2026-12-29T00:04:04.97Z" },
+    { url = "https://files.pythonhosted.org/packages/ff/eb/7d9c66a602f14b522f9580eca4fd5411da81872283154afe1f728714c78f/maturin-1.17.3-py3-none-manylinux2014_ppc64le.manylinux_2_17_ppc64le.musllinux_1_1_ppc64le.whl", hash = "sha256:5ea73a140145b96527ff5a8dfdb73ce7a063506e38e03f37a3cd86e6fa6c52b9", size = 16767906, upload-time = "2026-12-29T00:04:07.51Z" },
+    { url = "https://files.pythonhosted.org/packages/1b/81/5e3c0b9e54511e978844b0b76cbcd8d276720b8b660b48306ecdf914f1ac/maturin-1.17.3-py3-none-manylinux2014_s390x.manylinux_2_17_s390x.whl", hash = "sha256:e9f32f504060acc3789c4b4b01934b5fe594bf633e72da748bf96ed053416fc7", size = 11707395, upload-time = "2026-12-29T00:04:10.044Z" },
+    { url = "https://files.pythonhosted.org/packages/38/6d/718c38afea7ae120c55df2a23629751f203e632d45c97f079a9d2e7336bf/maturin-1.17.3-py3-none-manylinux_2_31_riscv64.musllinux_1_1_riscv64.whl", hash = "sha256:6e38ba8ca4409f79f3809df46d92a865197318a9fa6d6483ab0bf324f70e8a73", size = 10697583, upload-time = "2026-12-29T00:04:12.355Z" },
+    { url = "https://files.pythonhosted.org/packages/e5/a4/ec9392154be0442a452ae0cbdadb5401f7af4d5b74d978a94e0248008dd5/maturin-1.17.3-py3-none-win32.whl", hash = "sha256:496a970a4a12053d2fab3256bc4cf2d9ae2744e9b7b4bde9c6507f6cbbfdce11", size = 9322702, upload-time = "2026-12-29T00:04:15.296Z" },
+    { url = "https://files.pythonhosted.org/packages/1c/e7/57d3e2a9264a9c12754e22d061e9f62d4ea799fc1896afbfa4279db35846/maturin-1.17.3-py3-none-win_amd64.whl", hash = "sha256:d31beb731064c63581ed0ffe627b3a5209eb7010308dcadd178bff4f812bb954", size = 10771352, upload-time = "2026-12-29T00:04:18.022Z" },
+    { url = "https://files.pythonhosted.org/packages/a2/7a/2f088974f6d79cd90faa86d65435ee5e5c901715e89d181f388225f1072c/maturin-1.17.3-py3-none-win_arm64.whl", hash = "sha256:6703a55d99d8c026890fc9658c0bee056eda3d94498b9ac07b46109ba8f16d5d", size = 8887212, upload-time = "2026-12-29T00:04:20.327Z" },
 ]
 
 [[package]]
@@ -2754,10 +2754,10 @@ version = "2.4.6"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'win32'",
-    "python_full_version < '3.11.5' and sys_platform == 'win32'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'emscripten'",
-    "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version < '3.11.5' and sys_platform == 'win32'",
+    "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
     "python_full_version < '3.11.5' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/d0/ad/fed0499ce6a338d2a03ebae59cd15093910c8875328855781952abf6c2fe/numpy-2.4.6.tar.gz", hash = "sha256:f3a3570c4a2a16746ac2c31a7c7c7b0c186b95ce902e33db6f28094ed7387dda", size = 20735807, upload-time = "2026-05-18T23:37:14.07Z" }
@@ -2842,18 +2842,18 @@ source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'win32'",
-    "python_full_version == '3.14.*' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'emscripten'",
-    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.14.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
-    "python_full_version == '3.12.*' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.12.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/4e/3a/8770c288c47f0b5c2a786d3c20e79f66fd245f2d42cd232d7cd5e00e83e5/numpy-2.5.5.tar.gz", hash = "sha256:5cddc243c75114ba845f01b1f87aca1572dbf7b6c2d88636ed3e1d2bccd7f1bf", size = 20873892, upload-time = "2026-11-15T21:32:28.607Z" }
@@ -3325,15 +3325,15 @@ wheels = [
 
 [[package]]
 name = "plotly"
-version = "7.2.0"
+version = "7.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "narwhals" },
     { name = "packaging" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/40/23/ed969530891a2fd44991f9d4c733ff349d87903b11d75366f1dee607f3ef/plotly-7.2.0.tar.gz", hash = "sha256:0c8299da0556ba9bf18d157f23982d189b627492a6c3cafba9d010b1b6ccb746", size = 6699266, upload-time = "2026-11-24T21:33:02.618Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/72/66/540ab3c6129c5a345a6259b31057488f215cecfccae35c4ce8f94c6436ba/plotly-7.3.0.tar.gz", hash = "sha256:5e7383be226e870a05d0fded519221073d4c28576fe798cf9b8dd209150924d6", size = 6660170, upload-time = "2026-12-23T20:30:41.767Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f8/43/86c04582164c54476d4dae5c053af82ba70b975f5babbf183ae6e51159b9/plotly-7.2.0-py3-none-any.whl", hash = "sha256:51ed86a5e71b0abfe4df9679a1da0564f9e7e93d5dc7cb35d433256b2cfce854", size = 9702562, upload-time = "2026-11-24T21:33:00.154Z" },
+    { url = "https://files.pythonhosted.org/packages/e1/b3/1bb7b65d04080486c19069a2011dbb0efac4e6e427bb3b8d3f26e2d36626/plotly-7.3.0-py3-none-any.whl", hash = "sha256:b8f1723ead232c788fd26f1d49d2635d99f0040fc3b4a2544c4d90c490af6e95", size = 9670549, upload-time = "2026-12-23T20:30:38.649Z" },
 ]
 
 [[package]]
@@ -3499,10 +3499,10 @@ version = "13.0.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'win32'",
-    "python_full_version < '3.11.5' and sys_platform == 'win32'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'emscripten'",
-    "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version < '3.11.5' and sys_platform == 'win32'",
+    "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
     "python_full_version < '3.11.5' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
@@ -3520,18 +3520,18 @@ source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'win32'",
-    "python_full_version == '3.14.*' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'emscripten'",
-    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.14.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
-    "python_full_version == '3.12.*' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.12.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
@@ -3652,18 +3652,18 @@ source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'win32'",
-    "python_full_version == '3.14.*' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'emscripten'",
-    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.14.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
-    "python_full_version == '3.12.*' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.12.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'win32'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'emscripten'",
@@ -4162,10 +4162,10 @@ version = "1.9.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'win32'",
-    "python_full_version < '3.11.5' and sys_platform == 'win32'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'emscripten'",
-    "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version < '3.11.5' and sys_platform == 'win32'",
+    "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
     "python_full_version < '3.11.5' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
@@ -4228,18 +4228,18 @@ source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'win32'",
-    "python_full_version == '3.14.*' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'emscripten'",
-    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.14.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
-    "python_full_version == '3.12.*' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.12.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
@@ -4295,10 +4295,10 @@ version = "1.17.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'win32'",
-    "python_full_version < '3.11.5' and sys_platform == 'win32'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform == 'emscripten'",
-    "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
     "python_full_version >= '3.11.5' and python_full_version < '3.12' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version < '3.11.5' and sys_platform == 'win32'",
+    "python_full_version < '3.11.5' and sys_platform == 'emscripten'",
     "python_full_version < '3.11.5' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
@@ -4375,18 +4375,18 @@ source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'win32'",
-    "python_full_version == '3.14.*' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'emscripten'",
-    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.14.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
-    "python_full_version == '3.12.*' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'win32'",
+    "python_full_version == '3.12.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.12.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 dependencies = [
@@ -4785,7 +4785,7 @@ wheels = [
 
 [[package]]
 name = "streamlit-folium"
-version = "0.28.1"
+version = "0.29.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "branca" },
@@ -4793,9 +4793,9 @@ dependencies = [
     { name = "jinja2" },
     { name = "streamlit" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/06/8e/4fc55205329be9e308940b403f461419c02a115b4aa96d706e634cfd07b9/streamlit_folium-0.28.1.tar.gz", hash = "sha256:90d04c20012b9fe140cf45ebc23bc6e91b2371700fb6fa88a1fe2b1bd67a1ab7", size = 526748, upload-time = "2026-11-27T14:53:06.215Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/69/d0/b4ecddea46f76fa7d3d6bdfab81e1a58377139c346c166ef84839be48a4d/streamlit_folium-0.29.0.tar.gz", hash = "sha256:a8fbb452f15a5b13e31452be8147fed8f3ffb73315e71f1aa5dd79914967dc67", size = 529311, upload-time = "2026-12-23T18:41:45.548Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3d/cc/8cc43d4df915680227d82c413ebfe034e9d6e225bd1d674e7b9460982c67/streamlit_folium-0.28.1-py3-none-any.whl", hash = "sha256:9fa7e87f79965bd6ac7e5111e17b61475e4552e9dc19e441c92f874dc8d30f07", size = 528903, upload-time = "2026-11-27T14:53:04.779Z" },
+    { url = "https://files.pythonhosted.org/packages/bc/69/79af11102f0fa4905ab2b2c7ae764eb87a2ade192cf20bb29cdcd5b49093/streamlit_folium-0.29.0-py3-none-any.whl", hash = "sha256:85f52a0251b3a0f168c58f252545e7ed81e62e47f213e4d79c038f1e54f259d0", size = 531496, upload-time = "2026-12-23T18:41:44.358Z" },
 ]
 
 [[package]]
